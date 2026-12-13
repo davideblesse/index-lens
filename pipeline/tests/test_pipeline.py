@@ -169,6 +169,12 @@ def test_legacy_name_cleaning() -> None:
         clean_name("Bank of East Asia Ltd. (The) b") == "Bank of East Asia Ltd. (The)"
     )
     assert clean_name("3M Co.") == "3M Co."
+    # spaces lost in the filing
+    assert clean_name("Petroleo Brasileiro SA SPADR") == "Petroleo Brasileiro SA"
+    assert (
+        clean_name("PTTelekomunikasi Indonesia Tbk")
+        == "PT Telekomunikasi Indonesia Tbk"
+    )
 
 
 def test_loose_aliases_link_old_names() -> None:
@@ -262,3 +268,81 @@ def test_numeric_footnotes_do_not_split_lines() -> None:
     assert _title_key("SAMSUNG ELECTRONICS CO LTD GDR 4") == _title_key(
         "SAMSUNG ELECTRONICS CO LTD GDR"
     )
+
+
+def test_legacy_wrapped_names_and_page_furniture() -> None:
+    from datetime import date
+
+    from indexlens_pipeline.legacy import parse_schedules
+
+    lines = [
+        ["iShares MSCI Emerging Markets Index Fund"],
+        ["Schedule of Investments (Unaudited)"],
+        ["February 28, 2007"],
+        ["COMMON STOCKS – 97.79%"],
+        ["HONG KONG – 4.00%"],
+        # a long name wrapped over two rows, second row capitalised
+        ["China Resources Power"],
+        ["Holdings Co. Ltd.", "5,064,000", "7,130,295"],
+        # page furniture right above a row is not part of its name
+        ["May 31, 2012"],
+        ["voestalpine AG", "100", "1,000"],
+        # a percentage without a leading zero is still a country heading
+        ["SWEDEN — .16%"],
+        ["Atlas Copco AB Class A", "10", "500"],
+    ]
+    sections = parse_schedules(lines, {"MSCI EMERGING MARKETS INDEX FUND"})
+    sec = sections[date(2007, 2, 28)]
+    assert [(h.name, h.country) for h in sec.holdings] == [
+        ("China Resources Power Holdings Co. Ltd.", "HK"),
+        ("voestalpine AG", "HK"),
+        ("Atlas Copco AB", "SE"),
+    ]
+    # the join was a guess: the short name is kept as an alternative
+    assert sec.alternatives == {0: "Holdings Co. Ltd."}
+
+
+def test_guessed_joins_prefer_names_known_elsewhere() -> None:
+    from datetime import date
+
+    from indexlens_pipeline.legacy import (
+        LegacyFiling,
+        LegacyReport,
+        _resolve_guessed_names,
+    )
+    from indexlens_pipeline.parse import Holding, Report
+
+    def h(name: str) -> Holding:
+        return Holding(
+            name, name, None, None, None, 1, "NS", None, 1.0, 0.0, "EC", "CN"
+        )
+
+    def rep(d: date, *names: str) -> LegacyReport:
+        f = LegacyFiling(form="N-Q", cik=1, accession="x", filed="2008-01-01")
+        report = Report(
+            series_id="S",
+            period=d,
+            net_assets=0.0,
+            monthly_returns={},
+            holdings=[h(n) for n in names],
+        )
+        return LegacyReport(report, f, 0.0, 0.0, ())
+
+    a, b = date(2007, 8, 31), date(2007, 11, 30)
+    by_period = {
+        a: rep(
+            a, "Angang New Steel Co. Ltd.", "China Resources Power Holdings Co. Ltd."
+        ),
+        b: rep(
+            b,
+            "BBVA Banco Angang New Steel Co. Ltd.",
+            "China Resources Power Holdings Co. Ltd.",
+        ),
+    }
+    # stray fragment above Angang; a genuine wrap for China Resources Power
+    alternatives = {b: {0: "Angang New Steel Co. Ltd. Class H", 1: "Holdings Co. Ltd."}}
+    _resolve_guessed_names(by_period, alternatives)
+    assert [x.name for x in by_period[b].report.holdings] == [
+        "Angang New Steel Co. Ltd.",
+        "China Resources Power Holdings Co. Ltd.",
+    ]

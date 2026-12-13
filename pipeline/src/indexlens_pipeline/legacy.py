@@ -20,7 +20,7 @@ from __future__ import annotations
 import html as htmllib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from .config import RAW_DIR, Fund
@@ -144,7 +144,7 @@ _DATE_RE = re.compile(
     r"November|December)\s+(\d{1,2}),?\s+(\d{4})\b"
 )
 _HEADING_RE = re.compile(
-    r"^(?P<label>[A-Za-z][A-Za-z .,'&()/\-]*?)\s*(?:[—–-]+\s*)?\(?(?P<pct>\d+(?:\.\d+)?)\s*%\)?$"
+    r"^(?P<label>[A-Za-z][A-Za-z .,'&()/\-]*?)\s*(?:[—–-]+\s*)?\(?(?P<pct>\d*\.?\d+)\s*%\)?$"
 )
 # "(a)(b)" or, from 2014 on, a bare " a" / " f,g" after the name
 # Footnote marks after a name: "(a)", "(1)", "(a)(b)", " a,b".
@@ -251,7 +251,7 @@ COUNTRY_NAMES: dict[str, str] = {
 
 # Security-type words that are not part of the issuer's name.
 _SECURITY_WORDS_RE = re.compile(
-    r"(?i)(?:[\s,]+(?:sponsored|spons?|sp|unsponsored|registered|reg|bearer|new|"
+    r"(?i)(?:[\s,]+(?:sponsored|spons?|spadr|sp|unsponsored|registered|reg|bearer|new|"
     r"non[- ]?voting|nvs|nvdr|adr|gdr|ads|edr|ord(?:inary)?|shares?|preference|pref|pfd|"
     r"preferred|participating|certificates?|units?|series [a-z0-9]+|class [a-z0-9]+|"
     r"foreign|local|cpo|receipts?|sdr|participation(?: certificates?)?|"
@@ -283,6 +283,8 @@ def clean_name(raw: str) -> str:
     # "Amcor Ltd./Australia" -> "Amcor Ltd."
     name = re.sub(r"(?<=\.)/[A-Z][A-Za-z .]+$", "", name).strip()
     name = name or raw.strip()
+    # a space lost in the filing: "PTTelekomunikasi Indonesia Tbk"
+    name = re.sub(r"^PT(?=[A-Z][a-z])", "PT ", name)
     return RENAMED.get(name, name)
 
 
@@ -337,6 +339,8 @@ class _Section:
     holdings: list[Holding] = field(default_factory=list)
     reported_equity: float = 0.0  # sum of the "Total common/preferred stocks" lines
     unknown_headings: set[str] = field(default_factory=set)
+    # holding index -> title without the line above, when joining was a guess
+    alternatives: dict[int, str] = field(default_factory=dict)
 
 
 def parse_schedules(
@@ -348,6 +352,7 @@ def parse_schedules(
     asset_class: str | None = None
     country: str | None = None
     pending_name: str | None = None  # a name whose numbers are on the next line
+    pending_at = -1  # line index of the last piece of pending_name
     pending_total = False  # "TOTAL COMMON STOCKS" with "(Cost: $..) value" below
     carry = ""  # "iSHARES® CORE" split from "MSCI EMERGING MARKETS ETF"
 
@@ -443,16 +448,22 @@ def parse_schedules(
                     current.unknown_headings.add(label)
                 pending_name = None
                 continue
+            # page furniture between rows: dates, "(Continued)", percentages
+            if _DATE_RE.search(text) or re.search(r"(?i)\(continued\)|%", text):
+                pending_name = None
+                continue
             # a bare name: its numbers may follow on the next line
             if len(words) == 1 and not re.search(r"(?i)security|shares|value", text):
                 pending_name = (
                     (pending_name + " " + words[0]) if pending_name else words[0]
                 )
+                pending_at = i
             continue
 
         # --- holding line: name, shares, value
         if len(values) >= 2:
             name = words[0] if words else pending_name
+            guessed = False
             if (
                 words
                 and pending_name
@@ -470,6 +481,12 @@ def parse_schedules(
                 )
             ):
                 name = pending_name + " " + words[0]
+            elif words and pending_name and pending_at == i - 1:
+                # Probably a long name wrapped right above ("China Resources
+                # Power" / "Holdings Co. Ltd."), but it can also be a stray
+                # fragment: keep both and let load_legacy_reports choose.
+                name = pending_name + " " + words[0]
+                guessed = True
             pending_name = None
             if not name or asset_class is None:
                 continue
@@ -477,6 +494,9 @@ def parse_schedules(
             if value <= 0:
                 continue
             title = _FOOTNOTES_RE.sub("", name).strip()
+            if guessed:
+                alt = _FOOTNOTES_RE.sub("", words[0]).strip()
+                current.alternatives[len(current.holdings)] = alt
             current.holdings.append(
                 Holding(
                     name=clean_name(title),
@@ -523,6 +543,7 @@ def load_legacy_reports(fund: Fund, before: date) -> list[LegacyReport]:
         cache.write_text(json.dumps([f.__dict__ for f in filings]))
 
     by_period: dict[date, LegacyReport] = {}
+    alternatives: dict[date, dict[int, str]] = {}
     for f in filings:
         if f.filed > before.replace(year=before.year + 1).isoformat():
             continue
@@ -549,4 +570,30 @@ def load_legacy_reports(fund: Fund, before: date) -> list[LegacyReport]:
                     reported_equity=sec.reported_equity,
                     unknown_headings=tuple(sorted(sec.unknown_headings)),
                 )
+                alternatives[period] = sec.alternatives
+    _resolve_guessed_names(by_period, alternatives)
     return [by_period[k] for k in sorted(by_period)]
+
+
+def _resolve_guessed_names(
+    by_period: dict[date, LegacyReport], alternatives: dict[date, dict[int, str]]
+) -> None:
+    """Pick, for each guessed join, the name the other quarters know.
+
+    "China Resources Power" + "Holdings Co. Ltd." is one name, but a stray
+    "BBVA Banco" above "Angang New Steel Co. Ltd." is not: keep the joined name
+    unless only the shorter one appears elsewhere.
+    """
+    known: set[str] = set()
+    for period, rep in by_period.items():
+        alts = alternatives.get(period, {})
+        known.update(h.name for k, h in enumerate(rep.report.holdings) if k not in alts)
+    for period, alts in alternatives.items():
+        rep = by_period[period]
+        holdings = list(rep.report.holdings)
+        for k, short in alts.items():
+            h = holdings[k]
+            short_name = clean_name(short)
+            if h.name not in known and short_name in known:
+                holdings[k] = replace(h, name=short_name, title=short)
+        by_period[period] = replace(rep, report=replace(rep.report, holdings=holdings))
