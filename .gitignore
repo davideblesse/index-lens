@@ -1,0 +1,10 @@
+# raw SEC filings cache (hundreds of MB, re-downloadable)
+/data/raw/
+# browser automation artifacts
+/.playwright-mcp/
+.env
+.env.*
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
