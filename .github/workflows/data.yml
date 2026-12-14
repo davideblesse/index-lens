@@ -1,0 +1,87 @@
+name: Refresh data from SEC
+
+# New holdings are filed about 60 days after each quarter end. This job
+# rebuilds site/public/data and opens a pull request when something changed;
+# merging it deploys the site (pages.yml).
+#
+# Needs the repository secret SEC_USER_AGENT ("project-name contact@email"):
+# SEC and Wikidata ask automated clients for a contact. Without it the job
+# skips itself.
+
+on:
+  schedule:
+    - cron: "0 6 1 * *" # monthly
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+    steps:
+      - name: Check the SEC contact
+        id: gate
+        run: |
+          if [ -z "$SEC_USER_AGENT" ]; then
+            echo "SEC_USER_AGENT secret not set: skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.run == 'true'
+
+      # Filings never change once published: keep them between runs so each
+      # refresh downloads only the new quarter.
+      - uses: actions/cache@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          path: data/raw
+          key: sec-raw-${{ github.run_id }}
+          restore-keys: sec-raw-
+
+      - uses: astral-sh/setup-uv@v7
+        if: steps.gate.outputs.run == 'true'
+
+      - name: Rebuild the data
+        if: steps.gate.outputs.run == 'true'
+        working-directory: pipeline
+        run: |
+          uv run pytest -q
+          uv run python -m indexlens_pipeline.update 2>&1 | tee ../update.log
+
+      - name: Open a pull request
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- site/public/data; then
+            echo "No new data."
+            exit 0
+          fi
+          branch="data/$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add site/public/data
+          git commit -m "Refresh data from SEC filings"
+          git push -u origin "$branch"
+          {
+            echo "Data rebuilt from the latest SEC filings."
+            echo
+            echo "Checks printed by the pipeline:"
+            echo '```'
+            grep "check:" update.log || echo "(none)"
+            echo '```'
+          } > body.md
+          gh pr create --title "Refresh data from SEC filings" --body-file body.md

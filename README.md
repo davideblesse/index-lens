@@ -103,20 +103,25 @@ On top of that:
 
 - **Weights:** equities only (no cash, futures or FX), rescaled to 100%. Share
   classes of the same company (Alphabet A + C, Samsung common + preferred) are
-  merged by **LEI**. ISIN, name and Wikidata aliases connect companies across
-  renames and across the 2019 switch from HTML filings to N-PORT.
+  merged by **LEI** (an ISIN filed under different LEIs keeps the one it is
+  seen with most). ISIN, name and Wikidata aliases connect companies across
+  renames, new holding companies and the 2019 switch from HTML filings to
+  N-PORT. ADRs, depositary receipts and listed units count as shares.
 - **Countries:** the filing gives the *legal domicile* (Cayman Islands, Bermuda,
   Netherlands…). Index Lens infers the market country from the listing currency,
   plus a short list of manual fixes. For example Nu Holdings is counted in
-  Brazil, not the Cayman Islands.
+  Brazil, not the Cayman Islands. The country is kept quarter by quarter
+  (Linde: Germany, then Ireland, then the US).
 - **Sectors:** GICS is proprietary, so Index Lens uses its own 11-sector
-  classification derived from Wikidata industries, name rules and about 560
+  classification derived from Wikidata industries, name rules and about 650
   manual overrides ([`pipeline/sector_overrides.csv`](pipeline/sector_overrides.csv)).
 - **Index performance:** the monthly total returns each fund reports on N-PORT
   (dividends reinvested, net of fees, USD), from late 2019.
 - **Company and aggregate price changes:** rebuilt from quarter-end holdings
-  (position value ÷ shares), with automatic **split detection**. They cover the
-  whole history but are price-only (no dividends).
+  (position value ÷ shares), with automatic **split detection** (a split seen
+  clearly in one fund is applied to the others). They cover the whole history
+  but are price-only (no dividends). Quarters where a split cannot be told from
+  a crash are left unknown rather than guessed.
 
 ### Known limits
 
@@ -127,6 +132,9 @@ On top of that:
 - Pre-2019 filings carry only company names. A few links across years may be
   missing or imprecise.
 - Sectors and countries are Index Lens's own approximations, not MSCI's.
+- A company's return in the quarter it leaves the index is unknown (the fund
+  no longer holds it), so rebuilt returns of small-company groups can be
+  slightly optimistic.
 
 The [Method page](https://davideblesse.github.io/index-lens/en/method/) explains
 all of this in detail.
@@ -160,6 +168,7 @@ cd pipeline
 # The SEC asks automated clients to identify themselves with a contact email.
 export SEC_USER_AGENT="your-project-name you@example.com"
 uv run python -m indexlens_pipeline.update   # refreshes site/public/data/
+INDEXLENS_OFFLINE=1 uv run python -m indexlens_pipeline.update   # rebuild from the local cache only
 uv run pytest
 ```
 
