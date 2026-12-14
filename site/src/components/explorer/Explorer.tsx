@@ -1,12 +1,14 @@
 "use client";
 
 import { hierarchy, treemap, treemapSquarify, type HierarchyRectangularNode } from "d3-hierarchy";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { computeAggregate, EMPTY_RULE } from "@/lib/aggregate";
 import { prettyName } from "@/lib/format";
 import { useI18n, type I18n } from "@/lib/i18n";
 import type { Lang } from "@/lib/lang";
+import { stepPhrase, stepTo } from "@/lib/periods";
 import type { Panel } from "@/lib/types";
+import { setUrlParams, useUrlParams } from "@/lib/url";
 import { useWidth } from "../useWidth";
 import { Flag } from "../Flag";
 import { Timeline } from "./Timeline";
@@ -33,7 +35,10 @@ export interface ExplorerFocus {
 
 interface Props {
   panel: Panel;
+  /** snapshot shown (may lag behind `jNow` while the map catches up) */
   j: number;
+  /** snapshot picked on the timeline, right now */
+  jNow: number;
   onPeriod: (j: number) => void;
   onFocus: (f: ExplorerFocus) => void;
   /** company whose details are open (shared with the rest of the page) */
@@ -48,11 +53,8 @@ const GROUPINGS: { key: string; label: Record<Lang, string>; dims: Dim[] }[] = [
   { key: "sc", label: { it: "Settore › Paese", en: "Sector › Country" }, dims: ["sector", "country"] },
 ];
 
-const COLORS: { key: ColorMode; label: Record<Lang, string> }[] = [
-  { key: "weight", label: { it: "Peso", en: "Weight" } },
-  { key: "ret", label: { it: "Prezzo nel trimestre", en: "Quarterly price change" } },
-  { key: "dw", label: { it: "Variazione di peso", en: "Weight change" } },
-];
+// labels depend on the snapshot (see colorLabel)
+const COLORS: { key: ColorMode }[] = [{ key: "weight" }, { key: "ret" }, { key: "dw" }];
 
 const HEAD1 = 20;
 const HEAD2 = 15;
@@ -174,21 +176,31 @@ function layoutWithRest(node: TNode, width: number, height: number, lang: Lang):
   return tiny.size ? runLayout(collapse(node, tiny, lang), width, height) : first;
 }
 
-export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setSelected }: Props) {
+export function Explorer({ panel, j, jNow, onPeriod, onFocus, selected, onSelect: setSelected }: Props) {
   const i18n = useI18n();
   const { lang, tx, f } = i18n;
   const [ref, width] = useWidth<HTMLDivElement>(900);
   const height = width < 700 ? 440 : 580;
-  const [grouping, setGrouping] = useState("c");
-  const [color, setColor] = useState<ColorMode>("weight");
+  // Grouping and colour live in the URL (?g=…&col=…), so links keep them.
+  const params = useUrlParams();
+  const hasSectors = panel.companies.some((c) => c.sector);
+  const groupings = GROUPINGS.filter((g) => hasSectors || !g.dims.includes("sector"));
+  const grouping = groupings.find((g) => g.key === params.get("g"))?.key ?? "c";
+  const colorParam = COLORS.find((c) => c.key === params.get("col"))?.key ?? "weight";
+  // The change colours need a previous snapshot: without one, back to weight.
+  const color: ColorMode = j === 0 ? "weight" : colorParam;
   const [focus, setFocusRaw] = useState<string[]>([]);
   // Drill-down into "Altre N" at the top level: start offsets into the sorted children.
   const [tail, setTail] = useState<number[]>([]);
-  const [hover, setHover] = useState<Hover | null>(null);
+  // Hover lives in its own little store: moving the pointer re-renders the tooltip only.
+  const [hover] = useState(createHoverStore);
   const [query, setQuery] = useState("");
+  const [active, setActive] = useState(-1); // highlighted search suggestion
+  const listId = `exp-suggest-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
+  const step = stepTo(panel.periods, j);
+  const span = stepPhrase(i18n, step);
   const dims = GROUPINGS.find((g) => g.key === grouping)!.dims;
-  const hasSectors = panel.companies.some((c) => c.sector);
   const leaves = useMemo(() => leavesAt(panel, j), [panel, j]);
   const indexLevel = useMemo(() => computeAggregate(panel, EMPTY_RULE).level, [panel]);
   const root = useMemo(() => buildTree(leaves, dims, f, tx("Tutto l'indice", "Whole index")), [leaves, dims, f, tx]);
@@ -205,7 +217,7 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
   const setFocus = (f: string[]) => {
     setFocusRaw(f);
     setTail([]);
-    setHover(null);
+    hover.set(null);
   };
 
   const sorted = useMemo(() => sortedChildren(node), [node]);
@@ -242,7 +254,7 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
   const goUp = () => {
     if (tail.length) setTail(tail.slice(0, -1));
     else if (chain.length > 1) setFocus(chain.slice(1, -1).map((c) => c.path));
-    setHover(null);
+    hover.set(null);
   };
 
   // A named company opens its details where it is; zooming is done with the
@@ -258,7 +270,7 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
       if (parent.depth === 0) {
         // Show only the merged items, in the whole map.
         setTail([...tail, tailStart + (parent.children!.length - 1)]);
-        setHover(null);
+        hover.set(null);
       } else {
         zoomTo(parent);
       }
@@ -273,16 +285,36 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
     if (top && top.children) zoomTo(top);
   };
 
-  // Esc closes the details, then goes up one level (unless typing in the search box).
+  // Tiles are drawn by a memoised layer; events are handled here, by delegation.
+  const cellOf = (target: EventTarget | null) => {
+    const el = (target as HTMLElement | null)?.closest?.<HTMLElement>("[data-k]");
+    return el ? cells[Number(el.dataset.k)] : undefined;
+  };
+  const point = (e: React.PointerEvent) => {
+    const r = ref.current?.getBoundingClientRect();
+    return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : null;
+  };
+
+  // Esc closes the details, then goes up one level. Registered once; the
+  // handler reads the latest state through a ref.
+  const onEscape = useRef<() => void>(() => {});
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || (e.target as HTMLElement)?.tagName === "INPUT") return;
+    onEscape.current = () => {
       if (selected) setSelected(null);
       else goUp();
     };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // leave Esc to fields being edited
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))) return;
+      onEscape.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   const matches = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -292,26 +324,22 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
       .sort((a, b) => b.w - a.w)
       .slice(0, 8);
   }, [query, leaves, panel]);
+  const act = active < matches.length ? active : -1;
 
   const pick = (l: Leaf) => {
     const p = pathToCompany(root, l.id);
     if (p) setFocus(p);
     setSelected(l.id);
     setQuery("");
+    setActive(-1);
   };
 
-  const valueLabel = (l: Leaf) =>
-    color === "weight"
-      ? f.pct(l.w)
-      : color === "ret"
-        ? l.ret == null
-          ? "—"
-          : f.signedPct(l.ret)
-        : l.dw == null
-          ? l.isNew
-            ? tx("nuova", "new")
-            : "—"
-          : f.signedPct(l.dw);
+  const colorLabel = (c: ColorMode) =>
+    c === "weight"
+      ? tx("Peso", "Weight")
+      : c === "ret"
+        ? `${tx("Prezzo", "Price")} ${span}`
+        : tx("Variazione relativa del peso", "Relative weight change");
 
   return (
     <section className="section" aria-labelledby="exp-h">
@@ -328,13 +356,13 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
           <div className="row">
             <span className="control-label">{tx("Raggruppa per", "Group by")}</span>
             <div className="segmented" role="group" aria-label={tx("Raggruppa per", "Group by")}>
-              {GROUPINGS.filter((g) => hasSectors || !g.dims.includes("sector")).map((g) => (
+              {groupings.map((g) => (
                 <button
                   key={g.key}
                   type="button"
                   aria-pressed={grouping === g.key}
                   onClick={() => {
-                    setGrouping(g.key);
+                    setUrlParams({ g: g.key === "c" ? null : g.key });
                     setFocus([]);
                   }}
                 >
@@ -352,9 +380,10 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
                   type="button"
                   aria-pressed={color === c.key}
                   disabled={c.key !== "weight" && j === 0}
-                  onClick={() => setColor(c.key)}
+                  title={c.key === "dw" ? tx("Peso di oggi diviso peso precedente, meno 1", "Current weight divided by the previous one, minus 1") : undefined}
+                  onClick={() => setUrlParams({ col: c.key === "weight" ? null : c.key })}
                 >
-                  {c.label[lang]}
+                  {colorLabel(c.key)}
                 </button>
               ))}
             </div>
@@ -398,24 +427,48 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
               className="input"
               placeholder={tx("Cerca un'azienda…", "Search a company…")}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              role="combobox"
+              aria-expanded={matches.length > 0}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={act >= 0 ? `${listId}-${act}` : undefined}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActive(-1);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && matches[0]) pick(matches[0]);
-                if (e.key === "Escape") setQuery("");
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  if (!matches.length) return;
+                  e.preventDefault();
+                  const n = matches.length;
+                  setActive(e.key === "ArrowDown" ? (act + 1) % n : act <= 0 ? n - 1 : act - 1);
+                } else if (e.key === "Enter") {
+                  const l = matches[act >= 0 ? act : 0];
+                  if (l) pick(l);
+                } else if (e.key === "Escape") {
+                  setQuery("");
+                  setActive(-1);
+                }
               }}
               aria-label={tx("Cerca un'azienda", "Search a company")}
             />
             {matches.length > 0 && (
-              <ul className="suggest" role="listbox">
-                {matches.map((l) => (
-                  <li key={l.id}>
-                    <button type="button" onClick={() => pick(l)}>
-                      <span>
-                        <Flag code={l.country} />
-                        {prettyName(l.name)}
-                      </span>
-                      <span className="muted">{f.pct(l.w)}</span>
-                    </button>
+              <ul className="suggest" role="listbox" id={listId} aria-label={tx("Aziende trovate", "Matching companies")}>
+                {matches.map((l, k) => (
+                  <li
+                    key={l.id}
+                    id={`${listId}-${k}`}
+                    role="option"
+                    aria-selected={k === act}
+                    // keep the focus in the search box
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => pick(l)}
+                  >
+                    <span>
+                      <Flag code={l.country} />
+                      {prettyName(l.name)}
+                    </span>
+                    <span className="muted">{f.pct(l.w)}</span>
                   </li>
                 ))}
               </ul>
@@ -427,12 +480,35 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
           ref={ref}
           className="tm"
           style={{ height }}
-          onPointerLeave={() => setHover(null)}
-          role="img"
+          role="region"
           aria-label={tx(
-            `Mappa di ${node.label}: aziende raggruppate per ${dims.map((d) => (d === "country" ? "paese" : "settore")).join(" e ")}`,
-            `Map of ${node.label}: companies grouped by ${dims.join(" and ")}`,
+            `Mappa di ${node.label}: aziende raggruppate per ${dims.map((d) => (d === "country" ? "paese" : "settore")).join(" e ")}. Ogni azienda è un pulsante: Invio apre i dettagli.`,
+            `Map of ${node.label}: companies grouped by ${dims.join(" and ")}. Each company is a button: Enter opens its details.`,
           )}
+          onPointerLeave={() => hover.set(null)}
+          onPointerMove={(e) => {
+            const c = cellOf(e.target);
+            const p = point(e);
+            if (!c || !p) return;
+            hover.set({ ...p, node: c.node, zone: c.zone?.data.label });
+          }}
+          onClick={(e) => {
+            const c = cellOf(e.target);
+            if (c) onCellClick(c);
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            const c = cellOf(e.target);
+            if (!c || (e.target as HTMLElement).dataset.k == null) return;
+            e.preventDefault();
+            onCellClick(c);
+          }}
+          onFocus={(e) => {
+            // keyboard users get the same tooltip as the pointer
+            const c = cellOf(e.target);
+            if (c && !c.zone && (e.target as HTMLElement).matches(":focus-visible")) hover.set({ x: c.x0 + Math.min(40, (c.x1 - c.x0) / 2), y: c.y0 + Math.min(20, (c.y1 - c.y0) / 2), node: c.node });
+          }}
+          onBlur={() => hover.set(null)}
         >
           {groups.map((g) => {
             const w = g.x1 - g.x0;
@@ -456,36 +532,7 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
               </div>
             );
           })}
-          {cells.map((c) => {
-            const l = c.node.leaf!;
-            const w = c.x1 - c.x0;
-            const h = c.y1 - c.y0;
-            const fill = c.zone && color === "weight" ? "var(--seq-250)" : tileColor(color, l);
-            const isSel = selected === l.id;
-            return (
-              <div
-                // same key in the mosaic and as a named tile: drilling in animates it
-                key={l.id}
-                className={`tm-tile${c.zone ? " dust" : ""}${isSel ? " sel" : ""}`}
-                style={{
-                  left: c.x0,
-                  top: c.y0,
-                  width: Math.max(0, w),
-                  height: Math.max(0, h),
-                  background: fill,
-                  color: c.zone ? undefined : textOn(fill),
-                }}
-                onPointerMove={(e) => {
-                  const r = ref.current?.getBoundingClientRect();
-                  if (r) setHover({ x: e.clientX - r.left, y: e.clientY - r.top, node: c.node, zone: c.zone?.data.label });
-                }}
-                onClick={() => onCellClick(c)}
-              >
-                {!c.zone && w > 44 && h > 20 && <div className="tm-name">{shortName(l.name)}</div>}
-                {!c.zone && w > 44 && h > 36 && <div className="tm-val">{valueLabel(l)}</div>}
-              </div>
-            );
-          })}
+          <TileLayer cells={cells} color={color} selected={selected} i18n={i18n} />
           {zones.map((z) => {
             const w = z.x1 - z.x0;
             const h = z.y1 - z.y0;
@@ -498,11 +545,15 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
                   <button
                     type="button"
                     className={`tm-zone-label${vertical ? " vertical" : ""}`}
-                    onClick={() => onTileClick(z)}
+                    aria-label={`${z.data.label}, ${f.pct(r.w)}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTileClick(z);
+                    }}
                     onPointerMove={(e) => {
                       e.stopPropagation();
-                      const rr = ref.current?.getBoundingClientRect();
-                      if (rr) setHover({ x: e.clientX - rr.left, y: e.clientY - rr.top, node: z.data });
+                      const p = point(e);
+                      if (p) hover.set({ ...p, node: z.data });
                     }}
                   >
                     {short ? `+${r.leaves.length}` : z.data.label}
@@ -512,10 +563,10 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
               </div>
             );
           })}
-          {hover && <Tip hover={hover} width={width} height={height} i18n={i18n} />}
+          <Tip store={hover} width={width} height={height} i18n={i18n} span={span} />
         </div>
 
-        <Timeline periods={panel.periods} j={j} onChange={onPeriod} level={indexLevel} />
+        <Timeline periods={panel.periods} j={jNow} onChange={onPeriod} level={indexLevel} />
 
         <div className="row small muted" style={{ justifyContent: "space-between" }}>
           <span>
@@ -527,6 +578,13 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
               )}
             {!leafLevel && tx(" · clicca un gruppo per ingrandirlo", " · click a group to zoom in")}
             {(chain.length > 1 || tail.length > 0) && tx(" · Esc per tornare su", " · Esc to go back up")}
+            {color !== "weight" &&
+              !step.quarterly &&
+              step.prev != null &&
+              tx(
+                ` · variazioni rispetto al ${f.dayShort(panel.periods[step.prev])}, ${step.months} mesi prima`,
+                ` · changes since ${f.dayShort(panel.periods[step.prev])}, ${step.months} months earlier`,
+              )}
           </span>
           {color !== "weight" && <Legend mode={color} tx={tx} />}
         </div>
@@ -534,6 +592,71 @@ export function Explorer({ panel, j, onPeriod, onFocus, selected, onSelect: setS
     </section>
   );
 }
+
+/**
+ * Every company tile of the map. Memoised: hovering, typing in the search box
+ * or moving the timeline knob does not re-render the ~2,000 tiles.
+ */
+const TileLayer = memo(function TileLayer({
+  cells,
+  color,
+  selected,
+  i18n,
+}: {
+  cells: Cell[];
+  color: ColorMode;
+  selected: string | null;
+  i18n: I18n;
+}) {
+  const { tx, f } = i18n;
+  const valueLabel = (l: Leaf) =>
+    color === "weight"
+      ? f.pct(l.w)
+      : color === "ret"
+        ? l.ret == null
+          ? "—"
+          : f.signedPct(l.ret)
+        : l.dw == null
+          ? l.isNew
+            ? tx("nuova", "new")
+            : "—"
+          : f.signedPct(l.dw);
+  return cells.map((c, k) => {
+    const l = c.node.leaf!;
+    const w = c.x1 - c.x0;
+    const h = c.y1 - c.y0;
+    const fill = c.zone && color === "weight" ? "var(--seq-250)" : tileColor(color, l);
+    const isSel = selected === l.id;
+    return (
+      <div
+        // same key in the mosaic and as a named tile: drilling in animates it
+        key={l.id}
+        data-k={k}
+        className={`tm-tile${c.zone ? " dust" : ""}${isSel ? " sel" : ""}`}
+        style={{
+          left: c.x0,
+          top: c.y0,
+          width: Math.max(0, w),
+          height: Math.max(0, h),
+          background: fill,
+          color: c.zone ? undefined : textOn(fill),
+        }}
+        // named tiles are buttons; the mosaic is reached through its label
+        {...(c.zone
+          ? { "aria-hidden": true }
+          : {
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `${prettyName(l.name)}, ${f.pct(l.w, 2)}${color === "weight" ? "" : `, ${valueLabel(l)}`}`,
+              "aria-current": isSel || undefined,
+            })}
+      >
+        {!c.zone && w > 44 && h > 20 && <div className="tm-name">{shortName(l.name)}</div>}
+        {!c.zone && w > 44 && h > 36 && <div className="tm-val">{valueLabel(l)}</div>}
+      </div>
+    );
+  });
+});
 
 interface Hover {
   x: number;
@@ -543,7 +666,32 @@ interface Hover {
   zone?: string;
 }
 
-function Tip({ hover, width, height, i18n }: { hover: Hover; width: number; height: number; i18n: I18n }) {
+interface HoverStore {
+  get: () => Hover | null;
+  set: (h: Hover | null) => void;
+  subscribe: (cb: () => void) => () => void;
+}
+
+function createHoverStore(): HoverStore {
+  let value: Hover | null = null;
+  const subs = new Set<() => void>();
+  return {
+    get: () => value,
+    set: (h) => {
+      if (h === value) return;
+      value = h;
+      subs.forEach((cb) => cb());
+    },
+    subscribe: (cb) => {
+      subs.add(cb);
+      return () => subs.delete(cb);
+    },
+  };
+}
+
+function Tip({ store, width, height, i18n, span }: { store: HoverStore; width: number; height: number; i18n: I18n; span: string }) {
+  const hover = useSyncExternalStore(store.subscribe, store.get, () => null);
+  if (!hover) return null;
   const { tx, f } = i18n;
   const rest = hover.node.rest;
   const l = rest ? aggregateLeaf(rest) : hover.node.leaf!;
@@ -556,7 +704,7 @@ function Tip({ hover, width, height, i18n }: { hover: Hover; width: number; heig
   if (rest) {
     const top3 = [...rest.leaves].sort((a, b) => b.w - a.w).slice(0, 3);
     return (
-      <div className="tooltip" style={pos}>
+      <div className="tooltip" style={pos} aria-hidden="true">
         <div className="t-title">{hover.node.label}</div>
         <div className="t-row">
           <span>{tx("Peso complessivo", "Combined weight")}</span>
@@ -569,11 +717,13 @@ function Tip({ hover, width, height, i18n }: { hover: Hover; width: number; heig
           </div>
         )}
         <div className="t-row">
-          <span>{tx("Prezzo nel trimestre (media)", "Quarterly price change (avg.)")}</span>
+          <span>
+            {tx("Prezzo", "Price")} {span} {tx("(media)", "(avg.)")}
+          </span>
           <span>{l.ret == null ? "—" : f.signedPct(l.ret)}</span>
         </div>
         <div className="t-row">
-          <span>{tx("Variazione di peso", "Weight change")}</span>
+          <span>{tx("Variazione relativa del peso", "Relative weight change")}</span>
           <span>{l.dw == null ? "—" : f.signedPct(l.dw)}</span>
         </div>
         <div className="t-note">
@@ -585,7 +735,7 @@ function Tip({ hover, width, height, i18n }: { hover: Hover; width: number; heig
     );
   }
   return (
-    <div className="tooltip" style={pos}>
+    <div className="tooltip" style={pos} aria-hidden="true">
       <div className="t-title">{prettyName(l.name)}</div>
       <div className="t-row">
         <span>
@@ -599,11 +749,13 @@ function Tip({ hover, width, height, i18n }: { hover: Hover; width: number; heig
         <span>{f.pct(l.w, 2)}</span>
       </div>
       <div className="t-row">
-        <span>{tx("Prezzo nel trimestre", "Quarterly price change")}</span>
+        <span>
+          {tx("Prezzo", "Price")} {span}
+        </span>
         <span>{l.ret == null ? "—" : f.signedPct(l.ret)}</span>
       </div>
       <div className="t-row">
-        <span>{tx("Variazione di peso", "Weight change")}</span>
+        <span>{tx("Variazione relativa del peso", "Relative weight change")}</span>
         <span>{l.dw == null ? (l.isNew ? tx("nuova entrata", "new entry") : "—") : f.signedPct(l.dw)}</span>
       </div>
       {hover.zone && (

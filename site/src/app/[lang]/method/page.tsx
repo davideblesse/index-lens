@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { METHOD_SECTIONS, type MethodSectionId } from "@/lib/indices";
 import { isLang, pick, type Lang } from "@/lib/lang";
+import { pageMetadata } from "@/lib/site";
 
 type Props = { params: Promise<{ lang: string }> };
 
@@ -10,14 +11,17 @@ const langOf = async (params: Props["params"]): Promise<Lang> => {
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const tx = pick(await langOf(params));
-  return {
-    title: tx("Metodo e fonti", "Method and sources"),
-    description: tx(
+  const lang = await langOf(params);
+  const tx = pick(lang);
+  return pageMetadata(
+    lang,
+    "/method/",
+    tx("Metodo e fonti", "Method and sources"),
+    tx(
       "Da dove vengono i dati di Index Lens e come vengono elaborati.",
       "Where the data behind Index Lens comes from and how it is processed.",
     ),
-  };
+  );
 }
 
 export default async function Method({ params }: Props) {
@@ -65,8 +69,8 @@ export default async function Method({ params }: Props) {
           "We use three iShares ETFs, among the largest for each index. Each fund files a complete snapshot at quarter end, made public about 60 days later. An ETF tracks the index but is not the index: it may hold a sample of stocks (especially the ACWI fund) and show small weight differences.",
         ),
         tx(
-          "Prima di fine 2019 il modulo N-PORT non era pubblico. Lo stesso elenco completo compariva però ogni trimestre in altri documenti depositati alla SEC: il modulo N-Q e le relazioni annuali e semestrali agli azionisti. Sono pagine HTML, che leggiamo riga per riga; per ogni trimestre controlliamo che la somma delle righe lette coincida con il totale dichiarato nel documento. Questi documenti riportano solo il nome dell'azienda, senza codici: per collegarla alla stessa azienda negli anni successivi confrontiamo i nomi e, per chi ha cambiato nome (Google e Alphabet, Companhia Vale do Rio Doce e Vale), usiamo Wikidata. Qualche collegamento può mancare o essere impreciso.",
-          "Before late 2019 Form N-PORT was not public. The same full list, however, appeared every quarter in other documents filed with the SEC: Form N-Q and the annual and semi-annual shareholder reports. They are HTML pages, which we read line by line; for every quarter we check that the lines we read add up to the total stated in the document. These documents only give the company name, without codes: to connect it to the same company in later years we compare names and, for companies that were renamed (Google and Alphabet, Companhia Vale do Rio Doce and Vale), we use Wikidata. A few links may be missing or imprecise.",
+          "Prima di fine 2019 il modulo N-PORT non era pubblico. Lo stesso elenco completo compariva però ogni trimestre in altri documenti depositati alla SEC: il modulo N-Q e le relazioni annuali e semestrali agli azionisti. Sono pagine HTML, che leggiamo riga per riga; per ogni trimestre confrontiamo la somma delle righe lette con il totale dichiarato nel documento e segnaliamo gli scarti. Il trimestre di maggio 2019 (aprile per l'ACWI) cade tra la fine del modulo N-Q e l'inizio del modulo N-PORT pubblico: se manca, due fotografie consecutive distano sei mesi, e il sito lo indica. Questi documenti riportano solo il nome dell'azienda, senza codici: per collegarla alla stessa azienda negli anni successivi confrontiamo i nomi e, per chi ha cambiato nome (Google e Alphabet, Companhia Vale do Rio Doce e Vale), usiamo Wikidata. Qualche collegamento può mancare o essere impreciso.",
+          "Before late 2019 Form N-PORT was not public. The same full list, however, appeared every quarter in other documents filed with the SEC: Form N-Q and the annual and semi-annual shareholder reports. They are HTML pages, which we read line by line; for every quarter we compare the lines we read with the total stated in the document and flag any gap. The May 2019 quarter (April for ACWI) falls between the end of Form N-Q and the start of public N-PORT: when it is missing, two consecutive snapshots are six months apart, and the site says so. These documents only give the company name, without codes: to connect it to the same company in later years we compare names and, for companies that were renamed (Google and Alphabet, Companhia Vale do Rio Doce and Vale), we use Wikidata. A few links may be missing or imprecise.",
         ),
       ],
     },
@@ -75,8 +79,8 @@ export default async function Method({ params }: Props) {
       title: tx("Pesi e aziende", "Weights and companies"),
       body: [
         tx(
-          "I pesi sono calcolati sulle sole azioni, escludendo liquidità, derivati e altri strumenti, e riportati a 100. Le diverse classi di azioni della stessa società (per esempio Alphabet A e C) sono riunite grazie al codice LEI. Le posizioni con peso praticamente nullo, come i titoli russi congelati dal 2022, sono escluse.",
-          "Weights are computed on equities only, excluding cash, derivatives and other instruments, and rescaled to 100. Different share classes of the same company (for example Alphabet A and C) are merged using the LEI code. Positions with practically zero weight, such as Russian stocks frozen since 2022, are left out.",
+          "I pesi sono calcolati sulle sole azioni, escludendo liquidità, derivati e altri strumenti, e riportati a 100. Le diverse classi di azioni della stessa società (per esempio Alphabet A e C) sono riunite grazie al codice LEI; quando un codice ISIN compare con LEI diversi in moduli diversi (capita nei primi moduli N-PORT del 2019-2020), vale quello con cui compare più spesso. Le aziende che cambiano holding o domicilio con un nuovo ISIN (Linde, ExxonMobil) mantengono la loro storia. ADR, certificati di deposito e unità quotate contano come azioni. Quando il fondo detiene un ETF iShares di un solo paese al posto delle azioni (l'ACWI con l'ETF sull'India tra il 2018 e il 2021), lo contiamo come quel paese. Le posizioni con peso praticamente nullo, come i titoli russi congelati dal 2022, sono escluse.",
+          "Weights are computed on equities only, excluding cash, derivatives and other instruments, and rescaled to 100. Different share classes of the same company (for example Alphabet A and C) are merged using the LEI code; when an ISIN shows up with different LEIs in different filings (it happens in the first N-PORT filings of 2019-2020), the one it appears with most often wins. Companies that move to a new holding or domicile under a new ISIN (Linde, ExxonMobil) keep their history. ADRs, depositary receipts and listed units count as shares. When the fund holds a single-country iShares ETF instead of the shares (ACWI with the India ETF between 2018 and 2021), we count it as that country. Positions with practically zero weight, such as Russian stocks frozen since 2022, are left out.",
         ),
       ],
     },
@@ -85,8 +89,8 @@ export default async function Method({ params }: Props) {
       title: tx("Paesi", "Countries"),
       body: [
         tx(
-          "Il modulo indica il paese di domicilio legale, che spesso non corrisponde a quello usato da MSCI: molte aziende cinesi sono domiciliate alle Cayman, alcune europee nei Paesi Bassi. Ricostruiamo quindi il paese dalla valuta di quotazione e, in pochi casi, con correzioni manuali (per esempio Ferrari ed Exor in Italia, Southern Copper in Perù).",
-          "The filing reports the legal domicile, which often differs from the country MSCI uses: many Chinese companies are domiciled in the Cayman Islands, some European ones in the Netherlands. We therefore infer the country from the trading currency and, in a few cases, from manual fixes (for example Ferrari and Exor in Italy, Southern Copper in Peru).",
+          "Il modulo indica il paese di domicilio legale, che spesso non corrisponde a quello usato da MSCI: molte aziende cinesi sono domiciliate alle Cayman, alcune europee nei Paesi Bassi. Ricostruiamo quindi il paese dalla valuta di quotazione e, in pochi casi, con correzioni manuali (per esempio Ferrari ed Exor in Italia, Southern Copper in Perù). Prima del 2019 il paese è quello delle intestazioni dei documenti iShares. Il paese vale trimestre per trimestre: un'azienda che si sposta (Linde dalla Germania all'Irlanda e poi agli Stati Uniti) conta nel paese di allora.",
+          "The filing reports the legal domicile, which often differs from the country MSCI uses: many Chinese companies are domiciled in the Cayman Islands, some European ones in the Netherlands. We therefore infer the country from the trading currency and, in a few cases, from manual fixes (for example Ferrari and Exor in Italy, Southern Copper in Peru). Before 2019 the country is the one in the headings of the iShares documents. The country applies quarter by quarter: a company that moves (Linde from Germany to Ireland, then the US) counts in the country of the time.",
         ),
       ],
     },
@@ -95,8 +99,8 @@ export default async function Method({ params }: Props) {
       title: tx("Settori", "Sectors"),
       body: [
         tx(
-          "I moduli SEC non contengono il settore, e la classificazione GICS usata da MSCI è proprietaria. Usiamo una classificazione nostra in 11 settori simili, ricavata da Wikidata (dati aperti) e completata da regole sul nome e da circa 560 correzioni manuali. Sui grandi aggregati i risultati sono vicini a quelli ufficiali, ma singole aziende possono essere classificate diversamente; una piccola parte del peso (2–3%) resta non classificata.",
-          "SEC filings do not include sectors, and the GICS classification used by MSCI is proprietary. We use our own classification into 11 similar sectors, derived from Wikidata (open data) and completed with name rules and about 560 manual fixes. At the aggregate level the results are close to the official ones, but individual companies may be classified differently; a small share of the weight (2–3%) remains unclassified.",
+          "I moduli SEC non contengono il settore, e la classificazione GICS usata da MSCI è proprietaria. Usiamo una classificazione nostra in 11 settori simili, ricavata da Wikidata (dati aperti) e completata da regole sul nome e da circa 650 correzioni manuali. Sui grandi aggregati i risultati sono vicini a quelli ufficiali, ma singole aziende possono essere classificate diversamente; una piccola parte del peso (2–3%) resta non classificata.",
+          "SEC filings do not include sectors, and the GICS classification used by MSCI is proprietary. We use our own classification into 11 similar sectors, derived from Wikidata (open data) and completed with name rules and about 650 manual fixes. At the aggregate level the results are close to the official ones, but individual companies may be classified differently; a small share of the weight (2–3%) remains unclassified.",
         ),
       ],
     },
@@ -111,6 +115,10 @@ export default async function Method({ params }: Props) {
         tx(
           "Le variazioni di prezzo delle singole aziende e degli aggregati, e l'andamento sullo sfondo della linea del tempo, sono invece ricostruiti dai prezzi di fine trimestre (valore della posizione diviso numero di azioni, corretto per i frazionamenti) e non includono i dividendi. Coprono quindi tutto lo storico, dal 2006.",
           "Price changes for individual companies and aggregates, and the trend behind the timeline, are instead reconstructed from quarter-end prices (position value divided by number of shares, adjusted for splits) and exclude dividends. They therefore cover the whole history, back to 2006.",
+        ),
+        tx(
+          "Un frazionamento si riconosce perché il fondo detiene un multiplo esatto delle azioni e il prezzo scende in proporzione; se lo vediamo chiaramente in uno dei tre fondi, lo applichiamo anche agli altri. Quando il numero di azioni cambia senza un fattore preciso e il prezzo si muove molto, i dati non distinguono un frazionamento da un crollo durante un aumento di capitale: in quei casi la variazione resta sconosciuta e l'azienda è esclusa dal calcolo di quel trimestre. Lo stesso vale per il trimestre in cui un'azienda esce dall'indice, perché il fondo non la detiene più: chi esce spesso ha perso valore, quindi gli andamenti ricostruiti possono essere leggermente ottimistici, soprattutto per gruppi di aziende piccole.",
+          "A split shows as the fund holding an exact multiple of the shares while the price falls by as much; when one of the three funds shows it clearly, we apply it to the others too. When the share count changes by no exact factor and the price moves a lot, the data cannot tell a split from a crash during a capital raise: then the change stays unknown and the company is left out of that quarter's calculation. The same goes for the quarter in which a company leaves the index, since the fund no longer holds it: companies that leave have often lost value, so rebuilt returns can be slightly optimistic, especially for groups of small companies.",
         ),
       ],
     },

@@ -24,14 +24,29 @@ export function tileColor(mode: ColorMode, leaf: Leaf): string {
 
 export const legendStops = DIVERGING;
 
-/** White text on dark fills, near-black on light ones. */
+const WHITE = "#fff";
+const DARK = "#111";
+
+/** WCAG relative luminance of an sRGB colour (channels 0-255). */
+function luminance(r: number, g: number, b: number): number {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const L_DARK = luminance(0x11, 0x11, 0x11);
+
+/** White or near-black text, whichever has the higher contrast ratio on the fill. */
 export function textOn(fill: string): string {
-  if (fill.startsWith("var(")) return fill.includes("muted") ? "var(--text-primary)" : "#fff";
+  if (fill.startsWith("var(")) return fill.includes("muted") ? "var(--text-primary)" : WHITE;
   const m = fill.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i) ?? fill.match(/rgb\((\d+), ?(\d+), ?(\d+)\)/);
-  if (!m) return "#fff";
+  if (!m) return WHITE;
   const [r, g, b] = fill.startsWith("rgb")
     ? [Number(m[1]), Number(m[2]), Number(m[3])]
     : [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  return lum > 0.6 ? "#111" : "#fff";
+  const lum = luminance(r, g, b);
+  return contrast(lum, 1) >= contrast(lum, L_DARK) ? WHITE : DARK;
 }

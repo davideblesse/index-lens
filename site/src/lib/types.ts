@@ -44,9 +44,25 @@ export interface Meta {
 export interface Company {
   id: string;
   name: string;
+  /** country in the latest snapshot that holds the company */
   country: string;
   isin: string | null;
   sector?: SectorId;
+  /** country changes over time, as [snapshot index, country] from that
+   *  snapshot on (Linde: Germany, then Ireland, then the US); absent when the
+   *  country never changed. Use countryAt(). */
+  cc?: [number, string][];
+}
+
+/** Country of a company at snapshot j. */
+export function countryAt(c: Company, j: number): string {
+  if (!c.cc) return c.country;
+  let out = c.cc[0][1];
+  for (const [from, code] of c.cc) {
+    if (from > j) break;
+    out = code;
+  }
+  return out;
 }
 
 export type SectorId =

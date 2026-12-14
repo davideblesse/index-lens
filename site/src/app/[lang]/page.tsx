@@ -1,8 +1,16 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { HomeIndices } from "@/components/HomeIndices";
 import { i18nFor, isLang } from "@/lib/lang";
+import { pageMetadata, siteDescription } from "@/lib/site";
 
 type Props = { params: Promise<{ lang: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { lang: raw } = await params;
+  const lang = isLang(raw) ? raw : "it";
+  return pageMetadata(lang, "/", null, siteDescription(lang));
+}
 
 export default async function Home({ params }: Props) {
   const { lang } = await params;

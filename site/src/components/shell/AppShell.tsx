@@ -7,7 +7,7 @@ import { useMeta } from "@/lib/data";
 import { useI18n } from "@/lib/i18n";
 import { INDICES, METHOD_SECTIONS, SECTIONS } from "@/lib/indices";
 import { LANGS, switchLangPath, type Lang } from "@/lib/lang";
-import { RightPanelProvider } from "./RightPanel";
+import { RIGHT_PANEL_TITLE_ID, RightPanelProvider } from "./RightPanel";
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
@@ -40,6 +40,39 @@ const write = (key: string, value: string | null) => {
   notify();
 };
 
+/* The right panel overlays the page below this width (see globals.css). */
+const OVERLAY_MQ = "(max-width: 1280px)";
+const subscribeOverlay = (cb: () => void) => {
+  const mq = window.matchMedia(OVERLAY_MQ);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+
+const RB_MIN = 320;
+const RB_DEFAULT = 380; // --rb-w in globals.css
+const rbMax = () => Math.max(RB_MIN, Math.min(960, window.innerWidth - 480));
+
+/** Tab and Shift+Tab cycle inside the element (for the modal panel on small screens). */
+function trapFocus(e: React.KeyboardEvent<HTMLElement>) {
+  if (e.key !== "Tab") return;
+  const items = [
+    ...e.currentTarget.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((el) => el.getClientRects().length > 0);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const at = document.activeElement;
+  if (e.shiftKey && (at === first || !items.includes(at as HTMLElement))) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && at === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 type Theme = "system" | "light" | "dark";
 const readTheme = (): Theme => {
   const t = document.documentElement.dataset.theme;
@@ -65,8 +98,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Right sidebar (company details): a column the pages fill through <RightPanel>.
   const [rightSlot, setRightSlot] = useState<HTMLElement | null>(null);
   const [rightOpen, setRightOpen] = useState(false);
-  const right = useMemo(() => ({ slot: rightSlot, setOpen: setRightOpen }), [rightSlot]);
+  const right = useMemo(() => ({ slot: rightSlot, open: rightOpen, setOpen: setRightOpen }), [rightSlot, rightOpen]);
   const rightWidth = useSyncExternalStore(subscribe, () => read("right-width"), () => null);
+  const overlay = useSyncExternalStore(subscribeOverlay, () => window.matchMedia(OVERLAY_MQ).matches, () => false);
+  const panelWidth = Number(rightWidth) || RB_DEFAULT;
 
   // Drag the panel's left edge to resize it (remembered across pages).
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -74,8 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
-      const max = Math.max(320, Math.min(960, window.innerWidth - 480));
-      const w = Math.round(Math.min(max, Math.max(320, window.innerWidth - ev.clientX)));
+      const w = Math.round(Math.min(rbMax(), Math.max(RB_MIN, window.innerWidth - ev.clientX)));
       write("right-width", String(w));
     };
     const up = () => {
@@ -203,8 +237,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   lang={l}
                   title={l === "it" ? "Italiano" : "English"}
                   onClick={(e) => {
-                    // stay on the same section of the page
+                    // stay on the same view and section of the page
+                    e.currentTarget.search = window.location.search;
                     e.currentTarget.hash = window.location.hash;
+                    // remembered by the language redirect at the site root
+                    write("lang", l);
                   }}
                 >
                   {l.toUpperCase()}
@@ -237,13 +274,43 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div
           className="rb-resize"
           role="separator"
+          tabIndex={0}
           aria-orientation="vertical"
-          aria-label={tx("Trascina per allargare il pannello", "Drag to resize the panel")}
+          aria-valuenow={panelWidth}
+          aria-valuemin={RB_MIN}
+          aria-valuemax={960}
+          aria-valuetext={tx(`Larghezza del pannello: ${panelWidth} pixel`, `Panel width: ${panelWidth} pixels`)}
+          aria-label={tx(
+            "Larghezza del pannello: frecce per cambiarla, Invio per tornare a quella iniziale",
+            "Panel width: arrow keys to change it, Enter to reset",
+          )}
           title={tx("Trascina per allargare; doppio click per la larghezza iniziale", "Drag to resize; double-click to reset")}
           onPointerDown={startResize}
           onDoubleClick={() => write("right-width", null)}
+          onKeyDown={(e) => {
+            // the handle is on the left edge: left = wider
+            const step = e.shiftKey ? 80 : 20;
+            const by: Record<string, number> = { ArrowLeft: step, ArrowRight: -step, ArrowUp: step, ArrowDown: -step };
+            let w: number;
+            if (e.key in by) w = panelWidth + by[e.key];
+            else if (e.key === "Home") w = RB_MIN;
+            else if (e.key === "End") w = rbMax();
+            else if (e.key === "Enter") {
+              e.preventDefault();
+              return write("right-width", null);
+            } else return;
+            e.preventDefault();
+            write("right-width", String(Math.round(Math.min(rbMax(), Math.max(RB_MIN, w)))));
+          }}
         />
-        <div ref={setRightSlot} className="rb-slot" />
+        <div
+          ref={setRightSlot}
+          className="rb-slot"
+          // On small screens the panel covers the page: a modal dialog.
+          {...(overlay && rightOpen
+            ? { role: "dialog", "aria-modal": true, "aria-labelledby": RIGHT_PANEL_TITLE_ID, onKeyDown: trapFocus }
+            : {})}
+        />
       </aside>
     </div>
     </RightPanelProvider>

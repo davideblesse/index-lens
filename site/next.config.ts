@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
   // the dev-mode badge sits on top of the sidebar footer (theme switch)
   devIndicators: false,
   // cacheComponents / partialPrefetching are not supported with static export.
+  experimental: {
+    // app/global-not-found.tsx: one 404 page (out/404.html) for both root layouts
+    globalNotFound: true,
+  },
 };
 
 export default nextConfig;

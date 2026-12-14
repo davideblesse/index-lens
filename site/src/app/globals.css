@@ -96,6 +96,19 @@ a {
   outline-offset: 2px;
 }
 
+/* for screen readers only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .container {
   max-width: 1180px;
   margin: 0 auto;
@@ -706,6 +719,10 @@ html {
   .hide-sm {
     display: none;
   }
+  /* long headers ("Rendimento annuo dal 2019") wrap instead of squeezing the names */
+  .home-table th {
+    white-space: normal;
+  }
 }
 .home-notes {
   display: grid;
@@ -1172,6 +1189,10 @@ details.method summary {
 .tm-tile:hover {
   filter: brightness(.88);
 }
+.tm-tile:focus-visible {
+  outline-offset: -2px;
+  z-index: 4;
+}
 .tm-tile.sel {
   box-shadow: inset 0 0 0 2px var(--text-primary);
   z-index: 2;
@@ -1300,8 +1321,7 @@ details.method summary {
   right: 0;
   box-shadow: 0 6px 20px #00000024;
 }
-.suggest button {
-  all: unset;
+.suggest [role="option"] {
   box-sizing: border-box;
   cursor: pointer;
   border-radius: 6px;
@@ -1312,8 +1332,8 @@ details.method summary {
   font-size: 13.5px;
   display: flex;
 }
-.suggest button:hover,
-.suggest button:focus-visible {
+.suggest [role="option"]:hover,
+.suggest [role="option"][aria-selected="true"] {
   background: var(--surface-2);
 }
 .legend-div {
@@ -1447,8 +1467,12 @@ details.method summary {
   z-index: 2;
   touch-action: none;
 }
+.rb-resize:focus-visible {
+  outline: none;
+}
 .rb-resize:hover,
-.rb-resize:active {
+.rb-resize:active,
+.rb-resize:focus-visible {
   background: linear-gradient(to right, transparent 3px, var(--focus) 3px, var(--focus) 5px, transparent 5px);
 }
 .rightbar[hidden] {
@@ -1646,4 +1670,33 @@ tr.ct-link[aria-selected="true"] td {
   table.data.ct td {
     padding: 7px 6px;
   }
+}
+
+/* Page not found (out/404.html): both languages until the script picks one. */
+.nf {
+  max-width: 560px;
+  margin: 12vh auto;
+  padding: 0 20px;
+}
+.nf h1 {
+  font-size: 28px;
+  margin: 0 0 8px;
+}
+.nf p {
+  color: var(--text-secondary);
+  margin: 0 0 16px;
+}
+.nf-block + .nf-block {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+html[data-nf="it"] .nf-en,
+html[data-nf="en"] .nf-it {
+  display: none;
+}
+html[data-nf] .nf-block + .nf-block {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }

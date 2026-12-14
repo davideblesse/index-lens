@@ -1,6 +1,6 @@
 import type { Fmt } from "@/lib/format";
 import type { Lang } from "@/lib/lang";
-import type { Panel } from "@/lib/types";
+import { countryAt, type Panel } from "@/lib/types";
 
 export type Dim = "country" | "sector";
 export type ColorMode = "weight" | "ret" | "dw";
@@ -12,8 +12,8 @@ export interface Leaf {
   country: string;
   sector: string;
   w: number; // % of index
-  ret: number | null; // price change over the last quarter, %
-  dw: number | null; // relative weight change over the last quarter, %
+  ret: number | null; // price change since the previous snapshot (usually a quarter), %
+  dw: number | null; // relative weight change since the previous snapshot, % (not percentage points)
   isNew: boolean;
 }
 
@@ -41,7 +41,7 @@ export interface TNode {
   rest?: Rest;
 }
 
-/** Leaves at snapshot j, with quarter-over-quarter changes when available. */
+/** Leaves at snapshot j, with the changes since the previous snapshot when available. */
 export function leavesAt(panel: Panel, j: number): Leaf[] {
   const out: Leaf[] = [];
   panel.companies.forEach((c, i) => {
@@ -53,7 +53,7 @@ export function leavesAt(panel: Panel, j: number): Leaf[] {
       idx: i,
       id: c.id,
       name: c.name,
-      country: c.country,
+      country: countryAt(c, j),
       sector: c.sector ?? "other",
       w,
       ret: r == null ? null : r * 100,

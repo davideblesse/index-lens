@@ -4,6 +4,7 @@ import { scaleLinear, scaleUtc } from "d3-scale";
 import { area, curveMonotoneX, line } from "d3-shape";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
+import { monthsBetween, periodShift } from "@/lib/periods";
 import { useWidth } from "../useWidth";
 
 interface Props {
@@ -98,7 +99,8 @@ export function Timeline({ periods, j, onChange, level }: Props) {
   };
 
   const sx = x(dates[j]);
-  const quartersAgo = n - 1 - j;
+  // by date: snapshots are not always a quarter apart
+  const quartersAgo = Math.round(monthsBetween(periods[j], periods[n - 1]) / 3);
 
   return (
     <div className="timeline">
@@ -124,15 +126,15 @@ export function Timeline({ periods, j, onChange, level }: Props) {
         <div className="tl-date">
           <strong>{f.day(periods[j])}</strong>
           <span className="muted">
-            {quartersAgo === 0
+            {j === n - 1
               ? tx("ultima fotografia", "latest snapshot")
-              : quartersAgo === 1
+              : quartersAgo <= 1
                 ? tx("un trimestre fa", "one quarter ago")
                 : tx(`${quartersAgo} trimestri fa`, `${quartersAgo} quarters ago`)}
           </span>
         </div>
         <div className="tl-steps">
-          <button type="button" className="tl-step" onClick={() => go(j - 1)} disabled={j === 0} aria-label={tx("Trimestre precedente", "Previous quarter")}>
+          <button type="button" className="tl-step" onClick={() => go(j - 1)} disabled={j === 0} aria-label={tx("Fotografia precedente", "Previous snapshot")}>
             ‹
           </button>
           <button
@@ -140,7 +142,7 @@ export function Timeline({ periods, j, onChange, level }: Props) {
             className="tl-step"
             onClick={() => go(j + 1)}
             disabled={j === n - 1}
-            aria-label={tx("Trimestre successivo", "Next quarter")}
+            aria-label={tx("Fotografia successiva", "Next snapshot")}
           >
             ›
           </button>
@@ -164,8 +166,11 @@ export function Timeline({ periods, j, onChange, level }: Props) {
         aria-valuenow={j}
         aria-valuetext={f.day(periods[j])}
         onKeyDown={(e) => {
-          const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, PageDown: -4, PageUp: 4 };
+          const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
+          // a year back / forward, by date
+          const year: Record<string, number> = { PageDown: -12, PageUp: 12 };
           if (e.key in step) go(j + step[e.key]);
+          else if (e.key in year) go(periodShift(periods, j, year[e.key]));
           else if (e.key === "Home") go(0);
           else if (e.key === "End") go(n - 1);
           else return;

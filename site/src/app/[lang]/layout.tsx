@@ -5,6 +5,7 @@ import Script from "next/script";
 import { AppShell } from "@/components/shell/AppShell";
 import { LangProvider } from "@/lib/i18n";
 import { isLang, LANGS, pick } from "@/lib/lang";
+import { SITE_NAME, SITE_URL, siteDescription } from "@/lib/site";
 import "../globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
@@ -16,17 +17,19 @@ export function generateStaticParams() {
 }
 
 export async function generateMetadata({ params }: LayoutProps<"/[lang]">): Promise<Metadata> {
-  const { lang } = await params;
-  const tx = pick(isLang(lang) ? lang : "it");
+  const { lang: raw } = await params;
+  const lang = isLang(raw) ? raw : "it";
+  const tx = pick(lang);
   return {
+    // relative URLs in metadata resolve against the public address (with the base path)
+    metadataBase: new URL(`${SITE_URL}/`),
     title: {
       default: tx("Index Lens · Dentro gli indici, azienda per azienda", "Index Lens · Inside the indexes, company by company"),
-      template: "%s · Index Lens",
+      template: `%s · ${SITE_NAME}`,
     },
-    description: tx(
-      "Aziende, paesi, settori, concentrazione e performance degli indici MSCI World, Emerging Markets e ACWI, da dati pubblici SEC.",
-      "Companies, countries, sectors, concentration and performance of the MSCI World, Emerging Markets and ACWI indexes, from public SEC data.",
-    ),
+    description: siteDescription(lang),
+    applicationName: SITE_NAME,
+    // pages add their canonical URL, hreflang links and social tags (lib/site.ts)
   };
 }
 

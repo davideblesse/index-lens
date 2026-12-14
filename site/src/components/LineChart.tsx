@@ -29,13 +29,15 @@ interface Props {
 const M = { top: 10, right: 108, bottom: 34, left: 48 };
 
 export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ariaLabel, log = false }: Props) {
-  const { f } = useI18n();
+  const { tx, f } = useI18n();
   const shortMonth = f.monthTick;
   const longDate = f.dayShort;
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hoverX, setHoverX] = useState<number | null>(null);
+  // Point under the crosshair (index into the x values), from the pointer or the arrow keys.
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const clipId = useId();
+  const summaryId = `${clipId}-summary`;
 
   const all = series.flatMap((s) => s.points);
   const xsMap = new Map<number, Date>();
@@ -72,13 +74,7 @@ export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ar
     .x((p) => x(p.x))
     .y((p) => y(p.y));
 
-  // Nearest x for the crosshair.
-  const hoverDate =
-    hoverX == null
-      ? null
-      : xs.reduce((best, d) =>
-          Math.abs(x(d) - hoverX) < Math.abs(x(best) - hoverX) ? d : best,
-        );
+  const hoverDate = hoverIdx != null && hoverIdx < xs.length ? xs[hoverIdx] : null;
 
   // End labels, nudged apart to avoid collisions.
   const ends = series
@@ -103,17 +99,81 @@ export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ar
     }
   }
 
+  // Nearest x for the crosshair.
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setHoverX(e.clientX - rect.left - M.left);
+    const px = e.clientX - rect.left - M.left;
+    let best = 0;
+    for (let k = 1; k < xs.length; k++) if (Math.abs(x(xs[k]) - px) < Math.abs(x(xs[best]) - px)) best = k;
+    setHoverIdx(best);
   };
+
+  // Keyboard: arrows step through the points and show the same tooltip.
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const n = xs.length;
+    const cur = hoverDate ? (hoverIdx as number) : null;
+    const big = Math.max(1, Math.round(n / 10));
+    const moves: Record<string, () => number> = {
+      ArrowRight: () => (cur == null ? n - 1 : cur + 1),
+      ArrowLeft: () => (cur == null ? n - 1 : cur - 1),
+      PageUp: () => (cur ?? n - 1) + big,
+      PageDown: () => (cur ?? n - 1) - big,
+      Home: () => 0,
+      End: () => n - 1,
+    };
+    if (e.key === "Escape" && cur != null) {
+      e.preventDefault(); // handled: the page's Esc shortcuts skip it
+      setHoverIdx(null);
+      return;
+    }
+    const move = moves[e.key];
+    if (!move) return;
+    e.preventDefault();
+    setHoverIdx(Math.max(0, Math.min(n - 1, move())));
+  };
+
+  // What the tooltip shows, also read out to screen readers.
+  const valuesAt = (d: Date) =>
+    series.map((s) => {
+      const p = s.points.find((q) => q.x.getTime() === d.getTime());
+      return { s, text: p ? yFormat(p.y) : "—" };
+    });
+  const summary = series
+    .filter((s) => s.points.length)
+    .map((s) => {
+      const a = s.points[0];
+      const b = s.points[s.points.length - 1];
+      return `${s.label}: ${yFormat(a.y)} (${longDate(a.x)}) → ${yFormat(b.y)} (${longDate(b.x)})`;
+    })
+    .join("; ");
 
   const tipLeft = hoverDate ? M.left + x(hoverDate) : 0;
   const flip = tipLeft > width - 200;
 
   return (
-    <div ref={ref} className="chart" style={{ height }}>
+    <div
+      ref={ref}
+      className="chart"
+      style={{ height }}
+      tabIndex={0}
+      role="group"
+      aria-label={ariaLabel}
+      aria-describedby={summaryId}
+      onKeyDown={onKey}
+      onBlur={() => setHoverIdx(null)}
+    >
+      <p id={summaryId} className="sr-only">
+        {summary}.{" "}
+        {tx("Usa le frecce per scorrere i valori.", "Use the arrow keys to step through the values.")}
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {hoverDate
+          ? `${longDate(hoverDate)}: ${valuesAt(hoverDate)
+              .map(({ s, text }) => `${s.label} ${text}`)
+              .join(", ")}`
+          : ""}
+      </p>
       {series.length > 1 && (
         <div className="legend" aria-hidden>
           {series.map((s) => (
@@ -128,8 +188,7 @@ export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ar
         ref={svgRef}
         width={width}
         height={height - (series.length > 1 ? 26 : 0)}
-        role="img"
-        aria-label={ariaLabel}
+        aria-hidden="true"
         viewBox={`0 0 ${width} ${height - (series.length > 1 ? 26 : 0)}`}
       >
         <defs>
@@ -204,13 +263,14 @@ export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ar
             height={innerH}
             fill="transparent"
             onPointerMove={onMove}
-            onPointerLeave={() => setHoverX(null)}
+            onPointerLeave={() => setHoverIdx(null)}
           />
         </g>
       </svg>
       {hoverDate && (
         <div
           className="tooltip"
+          aria-hidden="true"
           style={{
             top: (series.length > 1 ? 26 : 0) + M.top,
             left: flip ? undefined : tipLeft + 12,
@@ -218,18 +278,15 @@ export function LineChart({ series, height = 260, yFormat, xFormat, baseline, ar
           }}
         >
           <div className="t-title">{longDate(hoverDate)}</div>
-          {series.map((s) => {
-            const p = s.points.find((q) => q.x.getTime() === hoverDate.getTime());
-            return (
-              <div className="t-row" key={s.id}>
-                <span>
-                  <span className="swatch" style={{ background: s.color }} />
-                  {s.label}
-                </span>
-                <span>{p ? yFormat(p.y) : "—"}</span>
-              </div>
-            );
-          })}
+          {valuesAt(hoverDate).map(({ s, text }) => (
+            <div className="t-row" key={s.id}>
+              <span>
+                <span className="swatch" style={{ background: s.color }} />
+                {s.label}
+              </span>
+              <span>{text}</span>
+            </div>
+          ))}
         </div>
       )}
     </div>

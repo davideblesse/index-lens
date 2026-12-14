@@ -10,7 +10,7 @@ import { INDICES } from "@/lib/indices";
 export function HomeIndices() {
   const { lang, tx, f, href } = useI18n();
   const meta = useMeta();
-  // Same window for every index: the months all three funds have.
+  // Same window for every index: the months all three funds have, [since, until].
   const funds = meta.data?.funds ?? [];
   const since = funds.length ? funds.map((x) => x.monthly[0]?.m ?? "").sort().at(-1) : undefined;
   const until = funds.length ? funds.map((x) => x.monthly.at(-1)?.m ?? "").sort()[0] : undefined;
@@ -22,9 +22,9 @@ export function HomeIndices() {
           <tr>
             <th>{tx("Indice", "Index")}</th>
             <th className="num">{tx("Aziende", "Companies")}</th>
-            <th className="num">{tx("Prime 10", "Top 10")}</th>
+            <th className="num hide-sm">{tx("Prime 10", "Top 10")}</th>
             <th className="hide-sm">{tx("Primo paese", "Largest country")}</th>
-            <th className="num hide-sm">
+            <th className="num">
               {tx("Rendimento annuo", "Annual return")}
               {since ? ` ${tx("dal", "since")} ${since.slice(0, 4)}` : ""}
             </th>
@@ -34,7 +34,7 @@ export function HomeIndices() {
           {INDICES.map((ix) => {
             const fm = meta.data?.funds.find((x) => x.id === ix.id);
             const s = fm?.summary.latest;
-            const months = fm && since ? fm.monthly.filter((x) => x.m >= since) : [];
+            const months = fm && since && until ? fm.monthly.filter((x) => x.m >= since && x.m <= until) : [];
             const growth = months.length ? months.reduce((v, x) => v * (1 + x.r / 100), 100) : null;
             const ann = growth != null ? annualized(100, growth, months.length / 12) : null;
             return (
@@ -46,11 +46,11 @@ export function HomeIndices() {
                   <span className="home-blurb">{ix.blurb[lang]}</span>
                 </td>
                 <td className="num">{s ? f.int(s.n) : "—"}</td>
-                <td className="num">{s ? f.pct(s.top10, 1) : "—"}</td>
+                <td className="num hide-sm">{s ? f.pct(s.top10, 1) : "—"}</td>
                 <td className="hide-sm">
                   {s?.topCountry ? `${f.country(s.topCountry[0])} ${f.pct(s.topCountry[1], 1)}` : "—"}
                 </td>
-                <td className="num hide-sm">{ann != null ? f.signedPct(ann) : "—"}</td>
+                <td className="num">{ann != null ? f.signedPct(ann) : "—"}</td>
               </tr>
             );
           })}

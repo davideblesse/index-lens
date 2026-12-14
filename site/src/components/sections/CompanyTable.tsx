@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { prettyName } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { Panel } from "@/lib/types";
+import { periodBefore, stepTo } from "@/lib/periods";
+import { countryAt, type Panel } from "@/lib/types";
 import type { ExplorerFocus } from "../explorer/Explorer";
 import { Flag } from "../Flag";
 
@@ -26,22 +27,28 @@ interface Row {
   w: number; // weight now; for removed companies, the weight they had
   cum: number | null; // cumulative weight down to this rank
   dw: number | null; // change in weight, percentage points
-  ret: number | null; // price change over the quarter, %
-  ret1y: number | null; // price change over four quarters, %
+  ret: number | null; // price change since the previous snapshot, %
+  ret1y: number | null; // price change since the snapshot a year earlier, %
   isNew: boolean;
   gone: boolean;
 }
 
-export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
-  const { tx, f } = useI18n();
+export const CompanyTable = memo(function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
+  const { lang, tx, f } = useI18n();
   const [query, setQuery] = useState("");
   const [country, setCountry] = useState<string | null>(focus.country);
   const [sector, setSector] = useState<string | null>(focus.sector);
   const [size, setSize] = useState<number | null>(null);
-  const [status, setStatus] = useState<Status>("all");
+  const [statusRaw, setStatus] = useState<Status>("all");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "w", desc: true });
   const [limit, setLimit] = useState(PAGE);
-  const prev = j > 0 ? j - 1 : null;
+  const step = stepTo(panel.periods, j);
+  const prev = step.prev;
+  // New entries and removals need a previous snapshot: without one, show the index.
+  const status: Status = prev == null ? "all" : statusRaw;
+  if (prev == null && statusRaw !== "all") setStatus("all");
+  // The snapshot about a year earlier, found by date (snapshots are not always a quarter apart).
+  const yearAgo = periodBefore(panel.periods, j, 12);
 
   // Zooming the map into a country / sector also filters the table
   // (the filters stay editable here).
@@ -58,9 +65,9 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
     const present = panel.companies.map((_, i) => i).filter((i) => panel.w[i][j] > 0);
     present.sort((a, b) => panel.w[b][j] - panel.w[a][j]);
     const ret1y = (i: number) => {
-      if (j < 4) return null;
+      if (yearAgo == null) return null;
       let g = 1;
-      for (let k = j - 4; k < j; k++) {
+      for (let k = yearAgo; k < j; k++) {
         const r = panel.r[i][k];
         if (r == null || !(panel.w[i][k] > 0)) return null;
         g *= 1 + r;
@@ -106,7 +113,7 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
       });
     }
     return out;
-  }, [panel, j, prev]);
+  }, [panel, j, prev, yearAgo]);
 
   const countries = useMemo(() => Object.entries(panel.metrics[j].countries), [panel, j]);
   const sectors = useMemo(() => Object.entries(panel.metrics[j].sectors ?? {}), [panel, j]);
@@ -117,7 +124,7 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
       const c = panel.companies[r.i];
       if (status === "new" ? !r.isNew : status === "gone" ? !r.gone : r.gone) return false;
       if (size != null && (r.rank == null || r.rank > size)) return false;
-      if (country && c.country !== country) return false;
+      if (country && countryAt(c, j) !== country) return false;
       if (sector && (c.sector ?? "other") !== sector) return false;
       if (q && !c.name.toUpperCase().includes(q) && !(c.isin ?? "").includes(q)) return false;
       return true;
@@ -132,7 +139,7 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
       return dir * (va - vb);
     });
     return out;
-  }, [all, panel, query, status, size, country, sector, sort]);
+  }, [all, panel, j, query, status, size, country, sector, sort]);
 
   const total = rows.reduce((s, r) => s + r.w, 0);
   const nNew = all.filter((r) => r.isNew).length;
@@ -148,42 +155,69 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
     setLimit(PAGE);
   };
 
+  // Price columns: their span depends on the dates of the snapshots compared.
+  const retLabel = step.quarterly ? tx("Prezzo 3 mesi", "Price 3m") : tx(`Prezzo ${step.months} mesi`, `Price ${step.months}m`);
+  const retTitle =
+    prev == null
+      ? tx("Nessuna fotografia precedente", "No previous snapshot")
+      : tx(
+          `Variazione del prezzo dalla fotografia del ${f.day(panel.periods[prev])}, in dollari`,
+          `Price change since the snapshot of ${f.day(panel.periods[prev])}, in US dollars`,
+        );
+  const ret1yTitle =
+    yearAgo == null
+      ? tx("Nessuna fotografia di circa un anno prima", "No snapshot from about a year earlier")
+      : tx(
+          `Variazione del prezzo dalla fotografia del ${f.day(panel.periods[yearAgo])}, in dollari`,
+          `Price change since the snapshot of ${f.day(panel.periods[yearAgo])}, in US dollars`,
+        );
+
   const exportCsv = () => {
+    // Italian spreadsheets expect ";" between fields and "," for decimals.
+    const it = lang === "it";
+    const sep = it ? ";" : ",";
     const head = [
-      "rank",
-      "company",
-      "isin",
-      "country",
-      "sector",
-      "weight_pct",
-      "cumulative_pct",
-      "weight_change_pts",
-      "price_change_quarter_pct",
-      "price_change_1y_pct",
+      tx("Posizione", "Rank"),
+      tx("Azienda", "Company"),
+      "ISIN",
+      tx("Paese", "Country"),
+      tx("Settore", "Sector"),
+      tx("Peso %", "Weight %"),
+      tx("Peso cumulato %", "Cumulative weight %"),
+      tx("Variazione del peso (pp)", "Weight change (pp)"),
+      `${retLabel} %`,
+      `${tx("Prezzo 1 anno", "Price 1y")} %`,
     ];
-    const num = (v: number | null, d: number) => (v == null ? "" : v.toFixed(d));
-    const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
+    const num = (v: number | null, d: number) => (v == null ? "" : it ? v.toFixed(d).replace(".", ",") : v.toFixed(d));
+    const esc = (s: string) => (s.includes(sep) || /["\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
     const lines = rows.map((r) => {
       const c = panel.companies[r.i];
       return [
-        r.rank ?? "",
-        esc(c.name),
+        r.rank == null ? "" : String(r.rank),
+        prettyName(c.name),
         c.isin ?? "",
-        c.country,
-        c.sector ?? "other",
+        f.country(countryAt(c, j)),
+        f.sector(c.sector),
         num(r.w, 4),
         num(r.cum, 4),
         num(r.dw, 4),
         num(r.ret, 2),
         num(r.ret1y, 2),
-      ].join(",");
+      ]
+        .map(esc)
+        .join(sep);
     });
-    const blob = new Blob([[head.join(","), ...lines].join("\n") + "\n"], { type: "text/csv" });
+    // BOM: Excel reads the file as UTF-8 (accents, non-Latin names)
+    const text = "\uFEFF" + [head.map(esc).join(sep), ...lines].join("\r\n") + "\r\n";
+    const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `companies-${panel.periods[j]}${status === "gone" ? "-removed" : status === "new" ? "-added" : ""}.csv`;
+    a.href = url;
+    a.download = `${tx("aziende", "companies")}-${panel.periods[j]}${status === "gone" ? tx("-uscite", "-removed") : status === "new" ? tx("-nuove", "-added") : ""}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    // revoking right away can cancel the download in some browsers
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
   const header = (key: SortKey, label: string, num = true, title?: string, cls = "") => (
@@ -202,8 +236,8 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
     </th>
   );
 
-  const signed = (v: number | null, digits: 1 | 2 = 1, cls = "") => {
-    const text = v == null ? "—" : f.signedPct(v, digits);
+  const signed = (v: number | null, digits: 1 | 2 = 1, cls = "", pts = false) => {
+    const text = v == null ? "—" : pts ? f.signedPts(v, digits) : f.signedPct(v, digits);
     const tone = v == null ? "muted" : text.startsWith("+") ? "pos" : text.startsWith("−") ? "neg" : "";
     return <td className={`num ${cls} ${tone}`}>{text}</td>;
   };
@@ -218,8 +252,8 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
       <h2 id="tab-h">{tx("Tutte le aziende", "All companies")}</h2>
       <p className="lede">
         {tx(
-          `Cerca, filtra e ordina le aziende dell'indice al ${f.day(panel.periods[j])}; clicca una riga per aprire i dettagli. Le variazioni sono rispetto alla fotografia precedente${prev != null ? ` (${f.day(panel.periods[prev])})` : ""}.`,
-          `Search, filter and sort the index's companies on ${f.day(panel.periods[j])}; click a row to open its details. Changes are against the previous snapshot${prev != null ? ` (${f.day(panel.periods[prev])})` : ""}.`,
+          `Cerca, filtra e ordina le aziende dell'indice al ${f.day(panel.periods[j])}; clicca una riga per aprire i dettagli. Le variazioni sono rispetto alla fotografia precedente${prev != null ? ` (${f.day(panel.periods[prev])}${step.quarterly ? "" : `, ${step.months} mesi prima`})` : ""}; quelle del peso sono in punti percentuali (pp).`,
+          `Search, filter and sort the index's companies on ${f.day(panel.periods[j])}; click a row to open its details. Changes are against the previous snapshot${prev != null ? ` (${f.day(panel.periods[prev])}${step.quarterly ? "" : `, ${step.months} months earlier`})` : ""}; weight changes are in percentage points (pp).`,
         )}
       </p>
 
@@ -314,10 +348,15 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
               `${f.int(rows.length)} aziende uscite dopo il ${f.day(panel.periods[prev ?? j])}; il peso è quello che avevano allora.`,
               `${f.int(rows.length)} companies removed after ${f.day(panel.periods[prev ?? j])}; the weight is the one they had then.`,
             )
-          : tx(
-              `${f.int(rows.length)} aziende, ${f.pct(total, 1)} dell'indice.`,
-              `${f.int(rows.length)} companies, ${f.pct(total, 1)} of the index.`,
-            )}
+          : status === "new"
+            ? tx(
+                `${f.int(rows.length)} aziende entrate dopo il ${f.day(panel.periods[prev ?? j])}, ${f.pct(total, 1)} dell'indice.`,
+                `${f.int(rows.length)} companies added after ${f.day(panel.periods[prev ?? j])}, ${f.pct(total, 1)} of the index.`,
+              )
+            : tx(
+                `${f.int(rows.length)} aziende, ${f.pct(total, 1)} dell'indice.`,
+                `${f.int(rows.length)} companies, ${f.pct(total, 1)} of the index.`,
+              )}
       </p>
 
       <div className="card table-wrap ct-wrap" style={{ padding: 0 }}>
@@ -335,9 +374,15 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
               >
                 {tx("Cumulato", "Cumulative")}
               </th>
-              {header("dw", tx("Δ peso", "Δ weight"), true, tx("Variazione del peso, in punti percentuali", "Change in weight, percentage points"), "ct-hide-sm")}
-              {header("ret", tx("Prezzo 3 mesi", "Price 3m"), true, tx("Variazione del prezzo nel trimestre, in dollari", "Price change over the quarter, in US dollars"))}
-              {header("ret1y", tx("Prezzo 1 anno", "Price 1y"), true, tx("Variazione del prezzo negli ultimi quattro trimestri, in dollari", "Price change over the last four quarters, in US dollars"), "ct-hide-sm")}
+              {header(
+                "dw",
+                tx("Δ peso (pp)", "Δ weight (pp)"),
+                true,
+                tx("Variazione del peso in punti percentuali (pp): peso di oggi meno peso precedente", "Change in weight in percentage points (pp): current weight minus previous weight"),
+                "ct-hide-sm",
+              )}
+              {header("ret", retLabel, true, retTitle)}
+              {header("ret1y", tx("Prezzo 1 anno", "Price 1y"), true, ret1yTitle, "ct-hide-sm")}
             </tr>
           </thead>
           <tbody>
@@ -361,7 +406,7 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
                   <td className="num muted">{r.rank ?? "—"}</td>
                   <td className="name">
                     <span className="ct-name">
-                      <Flag code={c.country} />
+                      <Flag code={countryAt(c, j)} />
                       <span>
                         {prettyName(c.name)}
                         {r.isNew && <span className="badge">{tx("nuova", "new")}</span>}
@@ -369,11 +414,11 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
                       </span>
                     </span>
                   </td>
-                  <td className="ct-hide-sm">{f.country(c.country)}</td>
+                  <td className="ct-hide-sm">{f.country(countryAt(c, j))}</td>
                   <td className="ct-hide-md">{f.sector(c.sector)}</td>
                   <td className={`num${r.gone ? " muted" : ""}`}>{f.pct(r.w, 2)}</td>
                   <td className="num muted ct-hide-md">{r.cum == null ? "—" : f.pct(r.cum, 1)}</td>
-                  {signed(r.dw, 2, "ct-hide-sm")}
+                  {signed(r.dw, 2, "ct-hide-sm", true)}
                   {signed(r.ret)}
                   {signed(r.ret1y, 1, "ct-hide-sm")}
                 </tr>
@@ -401,4 +446,4 @@ export function CompanyTable({ panel, j, focus, selected, onSelect }: Props) {
       )}
     </section>
   );
-}
+});

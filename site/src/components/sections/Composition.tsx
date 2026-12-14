@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { prettyName } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import type { Panel } from "@/lib/types";
+import { countryAt, type Panel } from "@/lib/types";
 import { BarList, type BarItem } from "../BarList";
 import type { ExplorerFocus } from "../explorer/Explorer";
 
@@ -26,7 +26,7 @@ function ranked(map: Map<string, number>, label: (k: string) => string, others: 
 }
 
 /** Breakdowns of whatever the explorer is focused on. */
-export function Composition({ panel, j, focus }: Props) {
+export const Composition = memo(function Composition({ panel, j, focus }: Props) {
   const { tx, f } = useI18n();
   const others = useMemo(() => (n: number) => tx(`Altri ${n}`, `${n} others`), [tx]);
   const { countries, sectors, companies, total } = useMemo(() => {
@@ -37,10 +37,11 @@ export function Composition({ panel, j, focus }: Props) {
     panel.companies.forEach((c, i) => {
       const w = panel.w[i][j];
       if (!(w > 0)) return;
-      if (focus.country && c.country !== focus.country) return;
+      const country = countryAt(c, j);
+      if (focus.country && country !== focus.country) return;
       if (focus.sector && (c.sector ?? "other") !== focus.sector) return;
       total += w;
-      countries.set(c.country, (countries.get(c.country) ?? 0) + w);
+      countries.set(country, (countries.get(country) ?? 0) + w);
       sectors.set(c.sector ?? "other", (sectors.get(c.sector ?? "other") ?? 0) + w);
       list.push({ name: c.name, id: c.id, w });
     });
@@ -98,4 +99,4 @@ export function Composition({ panel, j, focus }: Props) {
       </div>
     </section>
   );
-}
+});

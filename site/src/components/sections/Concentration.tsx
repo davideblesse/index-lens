@@ -1,5 +1,6 @@
 "use client";
 
+import { itPrep } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type { Panel } from "@/lib/types";
 import { LineChart } from "../LineChart";
@@ -18,7 +19,7 @@ export function Concentration({ panel }: { panel: Panel }) {
       <h2 id="conc-h">{tx("Concentrazione nel tempo", "Concentration over time")}</h2>
       <p className="lede">
         {tx(
-          `Dal ${yearFmt(dates[0])} a oggi il peso delle prime 10 aziende è passato dal ${f.pct(first.top10, 1)} al ${f.pct(last.top10, 1)}; il numero «effettivo» di aziende da ${f.int(first.effN)} a ${f.int(last.effN)}.`,
+          `Dal ${yearFmt(dates[0])} a oggi il peso delle prime 10 aziende è passato ${itPrep("da", f.pct(first.top10, 1))} ${itPrep("a", f.pct(last.top10, 1))}; il numero «effettivo» di aziende da ${f.int(first.effN)} a ${f.int(last.effN)}.`,
           `Since ${yearFmt(dates[0])} the weight of the top 10 companies went from ${f.pct(first.top10, 1)} to ${f.pct(last.top10, 1)}; the “effective” number of companies from ${f.int(first.effN)} to ${f.int(last.effN)}.`,
         )}
       </p>

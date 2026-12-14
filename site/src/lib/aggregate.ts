@@ -1,12 +1,20 @@
-import type { Panel } from "./types";
+import { countryAt, type Panel } from "./types";
 
 /**
  * An aggregate is a rule that decides, for each snapshot, which companies
  * belong to it. Rules are evaluated per period so "Top 10" means the ten
  * largest *at that date*, not today's ten projected backwards.
  */
+/** [from, until): ISO dates, null = open-ended. */
+export type Span = [string | null, string | null];
+
 export interface AggregateRule {
   countries: Set<string> | null; // null = all countries
+  /**
+   * Countries that count only between two dates (e.g. MSCI's market
+   * reclassifications: Israel emerging until May 2010). Adds to `countries`.
+   */
+  countrySpans: Record<string, Span> | null;
   excludeCountries: boolean; // true = countries listed are excluded
   sectors: Set<string> | null; // null = all sectors
   topN: number | null; // keep only the N largest (after the filters)
@@ -17,6 +25,7 @@ export interface AggregateRule {
 
 export const EMPTY_RULE: AggregateRule = {
   countries: null,
+  countrySpans: null,
   excludeCountries: false,
   sectors: null,
   topN: null,
@@ -25,10 +34,20 @@ export const EMPTY_RULE: AggregateRule = {
   exclude: new Set(),
 };
 
+const inSpan = ([from, until]: Span, period: string) => (!from || period >= from) && (!until || period < until);
+
+/** Is the country listed by the rule at this date? */
+export function listsCountry(rule: AggregateRule, code: string, period: string): boolean {
+  if (rule.countries?.has(code)) return true;
+  const span = rule.countrySpans?.[code];
+  return !!span && inSpan(span, period);
+}
+
 /** Company indices (into panel.companies) selected at period j. */
 export function members(panel: Panel, rule: AggregateRule, j: number): number[] {
   const out: number[] = [];
   const { companies, w } = panel;
+  const period = panel.periods[j];
   for (let i = 0; i < companies.length; i++) {
     if (!(w[i][j] > 0)) continue;
     const c = companies[i];
@@ -37,8 +56,8 @@ export function members(panel: Panel, rule: AggregateRule, j: number): number[] 
       if (rule.include.has(c.id)) out.push(i);
       continue;
     }
-    if (rule.countries) {
-      const inSet = rule.countries.has(c.country);
+    if (rule.countries || rule.countrySpans) {
+      const inSet = listsCountry(rule, countryAt(c, j), period);
       if (inSet === rule.excludeCountries) continue;
     }
     if (rule.sectors && !rule.sectors.has(c.sector ?? "other")) continue;
@@ -97,12 +116,31 @@ export function compare(panel: Panel, rule: AggregateRule): Comparison {
       }
     }
     const den = denA + denR;
+    // An empty group has no return: 0 here, and callers restrict the window
+    // to the snapshots where the group exists (see activeSpan).
     out.agg.push(denA > 0 ? numA / denA : 0);
     out.index.push(den > 0 ? (numA + numR) / den : 0);
     out.contrib.push(den > 0 ? numA / den : 0);
     out.coverage.push(tw > 0 ? denA / tw : 1);
   }
   return out;
+}
+
+/**
+ * The part of the window [s, e] where the group exists: from its first
+ * snapshot with weight to the step after its last one. `gaps` counts the
+ * steps in between where it was empty (their return counts as zero).
+ * null when the group is never in the index in the window.
+ */
+export function activeSpan(weight: number[], s: number, e: number): { s: number; e: number; gaps: number } | null {
+  let a = s;
+  while (a <= e && !(weight[a] > 0)) a++;
+  if (a > e) return null;
+  let b = e;
+  while (b > a && !(weight[b] > 0)) b--;
+  let gaps = 0;
+  for (let k = a; k < b; k++) if (!(weight[k] > 0)) gaps++;
+  return { s: a, e: Math.min(e, b + 1), gaps };
 }
 
 /** Cumulative level (base 100 at `from`) of per-step returns, up to `to`. */
