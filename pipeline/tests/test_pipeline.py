@@ -211,9 +211,12 @@ def test_split_detected_when_fund_also_trades() -> None:
     from indexlens_pipeline.build import Line, _price_ratio
 
     # Astellas, Feb -> May 2014: 5:1 split while the fund also sold ~30%.
+    # On its own the position cannot tell this from a crash; with the split
+    # seen clearly in another fund it can.
     before = Line("astellas", value_usd=258424, balance=4000)
     after = Line("astellas", value_usd=188400, balance=14700)
-    ratio = _price_ratio(before, after, scale=1.05)
+    assert _price_ratio(before, after, scale=1.05) is None
+    ratio = _price_ratio(before, after, scale=1.05, forced=5)
     assert ratio is not None and abs(ratio - 0.99) < 0.02
     # Apple, May -> Aug 2014: 7:1 split, shares x6.7 -> factor 7 (+13%), not 6.
     ratio = _price_ratio(
@@ -346,3 +349,129 @@ def test_guessed_joins_prefer_names_known_elsewhere() -> None:
         "Angang New Steel Co. Ltd.",
         "China Resources Power Holdings Co. Ltd.",
     ]
+
+
+def test_split_lookalikes_are_not_splits() -> None:
+    from indexlens_pipeline.build import Line, _price_ratio
+
+    # Kinder Morgan, Nov 2014: shares x2.8 from a merger, price +3%: no 3:1 split.
+    ratio = _price_ratio(
+        Line("kmi", 3243 * 40.26, 3243), Line("kmi", 9775 * 41.35, 9775), scale=1.087
+    )
+    assert ratio is not None and abs(ratio - 1.027) < 0.01
+    # Carnival, Feb -> May 2020: capital raise (+40% shares) and a -53% price.
+    # Reading it as a 2:1 split would show -6%: unknown instead.
+    assert _price_ratio(Line("ccl", 100 * 40.0, 100), Line("ccl", 140 * 18.8, 140), 1.0) is None
+    # Sberbank, Feb 2022: same shares, -90%. A real crash, kept.
+    assert _price_ratio(Line("s", 1000.0, 10), Line("s", 100.0, 10), 1.0) == pytest.approx(0.1)
+
+
+def test_split_seen_in_another_fund() -> None:
+    from datetime import date
+
+    from indexlens_pipeline.build import _forced_split, split_events
+
+    def rep(day: date, tsla: tuple[float, float]) -> Report:
+        hs = [_h(f"X{k:02d}", 100, 10) for k in range(25)]
+        return Report("S", day, 1, {}, [*hs, _h("US88160R1014", *tsla)])
+
+    # ACWI, Jul -> Oct 2020: 5x the shares, price x0.27 -> a clear 5:1 split.
+    events = split_events(
+        [rep(date(2020, 7, 31), (1000.0, 1)), rep(date(2020, 10, 31), (5 * 271.0, 5))]
+    )
+    assert events["US88160R1014"] == [("2020-07-31", "2020-10-31", 5)]
+    # World, May -> Aug 2020 overlaps it: the split applies there too.
+    assert _forced_split(events, "US88160R1014", "2020-05-31", "2020-08-31") == 5
+    assert _forced_split(events, "US88160R1014", "2020-10-31", "2021-01-31") is None
+
+
+def test_shuffled_leis_do_not_merge_companies() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    from indexlens_pipeline.build import company_key, lei_aliases
+
+    lennar = replace(_h("US5260571048", 100, 10), name="LENNAR CORP", lei="L" * 20)
+    paychex = replace(_h("US7043261079", 100, 10), name="PAYCHEX INC", lei="P" * 20)
+    # The first report files Lennar under Paychex's LEI; later ones are right.
+    wrong = replace(lennar, lei="P" * 20)
+    reports = [Report("S", date(2019, 11, 30), 1, {}, [wrong, paychex])]
+    reports += [Report("S", date(2020, m, 28), 1, {}, [lennar, paychex]) for m in (2, 5, 8)]
+    aliases = lei_aliases(reports)
+    assert company_key(wrong, aliases) == "lei:" + "L" * 20
+    assert company_key(paychex, aliases) == "lei:" + "P" * 20
+
+
+def test_conditional_equity_lines_are_equity(report: Report) -> None:
+    # ADRs, NVDRs and units come as <assetConditional desc=".."/>; currency
+    # lines use the same tag and stay out.
+    names = {h.name for h in report.holdings if h.asset_cat == "EC"}
+    assert "GOODMAN GROUP" in {n.upper() for n in names}
+    assert not any(h.asset_cat == "EC" and h.title.upper().endswith("CURRENCY") for h in report.holdings)
+
+
+def test_country_headings_and_country_funds() -> None:
+    from dataclasses import replace
+
+    from indexlens_pipeline.build import fund_country, is_equity
+    from indexlens_pipeline.legacy import country_of_heading
+
+    assert country_of_heading("ISREAL") == "IL"
+    assert country_of_heading("UNITED KINGDOM") == "GB"
+    assert country_of_heading("COMMON STOCKS") is None
+    india = replace(_h("US46429B5984", 100, 10), name="iShares MSCI India ETF", asset_cat="RF")
+    cash = replace(india, name="BlackRock Cash Funds: Treasury")
+    assert fund_country(india) == "IN" and is_equity(india)
+    assert not is_equity(cash)
+
+
+def test_names_with_dotted_legal_forms() -> None:
+    from indexlens_pipeline.build import _loose_name, _norm_name, display_name
+
+    assert _norm_name("RUMO S.A.") == _norm_name("Rumo SA")
+    assert _loose_name("Fibra Uno Administracion S.A. de C.V.") == _loose_name(
+        "FIBRA UNO ADMINISTRACION SA DE CV"
+    )
+    assert _loose_name("VIA VAREJO S/A") == "VIAVAREJO"
+    assert display_name("IBERDROLA SA COMMON STOCK") == "IBERDROLA SA"
+    assert display_name("BEIJING SINNET TECHNOLOGY A COMMON STOCK CNY1.0") == "BEIJING SINNET TECHNOLOGY A"
+
+
+def test_name_search_hits_are_checked() -> None:
+    from indexlens_pipeline.wikinames import plausible
+
+    ppc = {"label": ["Public Power Corporation SA"], "isin": ["GRS434003000"]}
+    assert not plausible("PPC Ltd.", "ZA", ppc)
+    ktg = {"label": ["KT Genie Music"], "alias": []}
+    assert not plausible("KT&G Corporation", "KR", ktg, same_name=True)
+    lg = {"label": ["LG Electronics"], "alias": []}
+    assert not plausible("LG Corp.", "KR", lg, same_name=True)
+    tcs = {"label": ["Tata Consultancy Services"], "isin": ["INE467B01029"]}
+    assert plausible("Tata Consultancy Services Ltd.", "IN", tcs, same_name=True)
+
+
+def test_successor_links_new_holding_company() -> None:
+    from indexlens_pipeline.build import CompanySnap, _successors
+
+    def snap(key: str, name: str, w: float) -> CompanySnap:
+        return CompanySnap(key, name, "US", None, w, w)
+
+    snaps = [
+        [snap("lei:OLD", "LINDE PLC", 1.0), snap("lei:X", "OTHER CO", 1.0)],
+        [snap("lei:NEW", "LINDE PUBLIC LIMITED COMPANY", 1.1), snap("lei:X", "OTHER CO", 1.0)],
+        [snap("name:GOOGLE", "Google Inc.", 2.0)],
+        [snap("lei:ALPHA", "ALPHABET INC.", 2.1)],
+    ]
+    out = _successors(snaps)
+    assert out["lei:OLD"] == "lei:NEW"
+    assert out["name:GOOGLE"] == "lei:ALPHA"
+    assert "lei:X" not in out
+
+
+def test_split_from_another_fund_needs_the_shares_to_move() -> None:
+    from indexlens_pipeline.build import Line, _price_ratio
+
+    # The quarter before Nvidia's 2021 split overlaps the other fund's split
+    # window too, but the shares did not move: no adjustment there.
+    ratio = _price_ratio(Line("n", 1000.0, 10), Line("n", 1200.0, 10), 1.0, forced=4)
+    assert ratio == pytest.approx(1.2)

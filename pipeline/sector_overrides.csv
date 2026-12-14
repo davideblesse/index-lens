@@ -45,7 +45,6 @@ lei:635400H1WKBLOQERUU95,tech,"ARISTA NETWORKS, INC."
 lei:54930049QLLMPART6V29,fin,ARTHUR J. GALLAGHER & CO.
 lei:300300GO8QHPMV87NZ73,tech,"ASE Technology Holding Co., Ltd."
 lei:7890008XT4M710MU8714,industrials,ASELSAN ELEKTRONIK SANAYI VE TICARET ANONIM SIRKETI
-lei:5493000PCHOG3B6S3Q85,industrials,Aselsan Elektronik Sanayi Ve Ticaret AS
 lei:2138007UTBN8X9K1A235,industrials,Ashtead Group PLC
 lei:724500Y6DUVHQD6OXN27,tech,ASML Holding N.V.
 lei:984500D002CB7E149R74,tech,ASPEED Technology Inc.
@@ -166,8 +165,7 @@ name:EQUATORIAL S A,utilities,EQUATORIAL S.A.
 name:EQUATORIAL,utilities,Equatorial SA
 lei:549300EVUN2BTLJ3GT74,real_estate,"EQUINIX, INC."
 lei:335800T4VOF9ETHF8W59,cons_disc,Eternal Limited
-lei:JEUVK5RWVJEN8W0C9M24,fin,EUROBANK ERGASIAS SERVICES AND HOLDINGS S.A.
-lei:213800KGF4EFNUQKAT69,fin,Eurobank S.A.
+lei:213800KGF4EFNUQKAT69,fin,EUROBANK ERGASIAS SERVICES AND HOLDINGS S.A.
 lei:549300NPDB0BZTK3WO90,tech,"Everpure, Inc"
 lei:3SOUA6IRML7435B56G12,utilities,EXELON CORPORATION
 lei:RI6HET5SJUEY30V1PS26,tech,FAIR ISAAC CORPORATION
@@ -210,7 +208,7 @@ name:GRUPO AEROPORTUARIO DEL SURESTE S A B DE C V,industrials,"Grupo Aeroportuar
 lei:5493007R35VF4W6YVW92,industrials,"GRUPO CARSO, S.A.B. DE C.V."
 lei:529900OSSJBGZREZ2C28,fin,Grupo Cibest S.A.
 name:GRUPO CIBEST,fin,Grupo Cibest SA
-name:GULF DEVELOPMENT PCL,utilities,Gulf Development PCL
+lei:254900RO3BZTYPBQSX73,utilities,Gulf Development PCL
 lei:549300PSB3WWEODCUP19,cons_staples,HALEON PLC
 lei:9884001NSUA8FQKQWR25,industrials,"HANWHA AEROSPACE CO., LTD."
 lei:984500ACAD2B57CCT437,industrials,"Hanwha Ocean Co., Ltd."
@@ -225,8 +223,7 @@ lei:988400CAR8W9URQLGF30,industrials,"HD HYUNDAI HEAVY INDUSTRIES CO.,LTD."
 lei:988400DPTJ9KH5R6W540,industrials,"HD KOREA SHIPBUILDING & OFFSHORE ENGINEERING CO., LTD."
 lei:3358002FLK8AK8WSEP31,fin,HDFC Asset Management Company Ltd
 lei:549300YMGLID32W48529,comm,Hello Group Inc
-name:HENGAN INTERNATIONAL,cons_staples,Hengan International Group Co Ltd
-lei:836800BJ50PZSWGXZA86,cons_staples,Hengan International Group Company Limited
+lei:836800BJ50PZSWGXZA86,cons_staples,Hengan International Group Co Ltd
 lei:969500Y4IJGHJE2MTJ13,cons_disc,HERMES INTERNATIONAL S.C.A.
 lei:335800AKDC7T933T3I86,industrials,HINDUSTAN AERONAUTICS LIMITED
 lei:5493007IW5N37IKRPM32,cons_staples,HINDUSTAN UNILEVER LIMITED
@@ -246,7 +243,6 @@ lei:988400IDLF9EQ95M0928,industrials,Hyosung Heavy Industries Corporation
 lei:988400U6RDXNJ5ZRN304,industrials,"HYUNDAI GLOVIS Co., LTD."
 lei:9884004RQX8PRBXQ8S60,cons_disc,HYUNDAI MOTOR COMPANY
 lei:335800HWX9HKN9N12M74,cons_disc,HYUNDAI MOTOR INDIA LIMITED
-name:HYUNDAI ROTEM,industrials,Hyundai Rotem Co Ltd
 lei:988400HB939UNHXTFY36,industrials,HYUNDAI ROTEM COMPANY
 lei:549300HLPTRASHS0E726,industrials,IHS Markit Ltd
 lei:549300TTCXZOGZM2EY83,cons_disc,"Industria de Diseno Textil, S.A."
@@ -276,8 +272,7 @@ lei:254900JSFON4WL81TW77,cons_staples,JBS N.V.
 lei:529900RM0MTMZL9O5050,cons_staples,JBS S/A
 lei:549300HVTWB0GJZ16V92,cons_disc,"JD.COM, INC."
 name:JENTECH PRECISION INDUSTRIAL,tech,"JENTECH PRECISION INDUSTRIAL CO., LTD"
-name:JIANGSU HENGRUI MEDICINE,health,Jiangsu Hengrui Medicine Co Ltd
-lei:2549003BT1XS3SE3E448,health,"Jiangsu Hengrui Pharmaceuticals Co.,Ltd"
+lei:2549003BT1XS3SE3E448,health,Jiangsu Hengrui Medicine Co Ltd
 lei:549300XQ6S1GYKGBL205,industrials,JOHNSON CONTROLS INTERNATIONAL PUBLIC LIMITED COMPANY
 lei:549300N6CHVU5CQZPW24,comm,JOYY Inc
 lei:988400FTKUBQXKVZP434,comm,Kakao Corp.
@@ -319,8 +314,7 @@ lei:988400RMQFTGZIOG0609,cons_disc,LG ELECTRONICS INC.
 lei:988400QX6P286XA6ZS85,industrials,"LG ENERGY SOLUTION, LTD."
 name:LG H H,cons_staples,"LG H&H Co., Ltd."
 lei:988400KTHH2LMUX7EB48,tech,LG Innotek Co Ltd
-lei:8945002PAZHZLBGKGF02,materials,Linde PLC
-lei:5299003QR1WT0EF88V51,materials,LINDE PUBLIC LIMITED COMPANY
+lei:5299003QR1WT0EF88V51,materials,Linde PLC
 lei:984500C442A7E0CD4D11,industrials,Localiza Rent a Car S.A.
 name:LOJAS AMERICANAS,cons_disc,Lojas Americanas SA
 lei:254900UJX27B2F1JYR13,real_estate,LONGFOR GROUP HOLDINGS LIMITED
@@ -377,7 +371,6 @@ lei:353800IF171MZTNL6Y31,industrials,NIDEC CORPORATION
 lei:353800FEEXU6I9M0ZF27,comm,"Nintendo Co., Ltd."
 lei:300300P08GGT4SKR9G93,cons_staples,"NONGFU SPRING CO., LTD."
 lei:3789009D0712C7101695,materials,Northam Platinum Holdings Limited
-lei:378900EB75D7D2C73323,materials,Northam Platinum Ltd
 name:NOTRE DAME INTERMEDICA PARTICIPACOES,health,Notre Dame Intermedica Participacoes SA
 lei:5493007HIVTX6SY6XD66,health,Novartis AG
 lei:549300DAQ1CVT6CXN342,health,NOVO NORDISK A/S
@@ -404,7 +397,6 @@ lei:9845000A05E8F937E337,cons_disc,Pop Mart International Group Limited
 name:POSCO FUTURE M,materials,"POSCO FUTURE M CO., LTD."
 name:PRIO S A,energy,PRIO S.A.
 lei:549300IQAZIWK5RVZX23,energy,PRIO S.A.
-name:PRIO BRAZIL,energy,PRIO SA/Brazil
 lei:549300JMTSVQ6LKX5222,real_estate,PROLOGIS PROPERTY MEXICO SA DE CV
 lei:529900DFH19P073LZ636,real_estate,"PROLOGIS, INC."
 lei:635400Z5LQ5F9OLVT688,cons_disc,Prosus N.V.
@@ -454,9 +446,8 @@ lei:969500A1YF1XUYYXS284,industrials,SCHNEIDER ELECTRIC SE
 name:SENSETIME,tech,SenseTime Group Inc
 lei:529900B4W41TCUKJFM73,cons_disc,SHENZHOU INTERNATIONAL GROUP HOLDINGS LIMITED
 lei:549300HGQ43STJLLP808,tech,SHOPIFY INC.
-lei:529900I6W35GYKRIZ151,cons_staples,SHOPRITE HOLDINGS LIMITED
-lei:378900B37FC0F94CE967,materials,Sibanye Gold Ltd
-lei:378900F238434B74D281,materials,SIBANYE STILLWATER LIMITED
+ZAE000012084,cons_staples,SHOPRITE HOLDINGS LIMITED
+lei:378900F238434B74D281,materials,Sibanye Gold Ltd
 lei:W38RGI023J3WT1HWRP32,industrials,Siemens Aktiengesellschaft
 lei:5299005CHJZ14D4FDJ62,industrials,Siemens Energy AG
 lei:335800AEZO3CVXCSA716,industrials,Siemens Energy India Ltd
@@ -466,7 +457,6 @@ lei:529900GQL5X8H7AO3T64,real_estate,"SIMON PROPERTY GROUP, INC."
 lei:988400GMME8AOAFMDK34,industrials,SK Inc.
 lei:988400SX6QGRCASSFD87,tech,"SK Square Co., Ltd."
 lei:254900SZK83MIAB8CU32,real_estate,"SM PRIME HOLDINGS, INC."
-name:SMC JAPAN,industrials,SMC Corp/Japan
 lei:353800O40V08DOZ70X62,industrials,SMC CORPORATION
 lei:529900VAYY94PD0DI142,cons_staples,SMOORE INTERNATIONAL HOLDINGS LIMITED
 lei:549300JNC0L6VP8A2Q35,comm,SNAP INC.
@@ -492,8 +482,7 @@ lei:335800ZFUZ3FBKQASV25,cons_disc,TATA MOTORS LIMITED
 lei:335800BO2LHWJJ8TZI32,cons_disc,TATA MOTORS PASSENGER VEHICLES LIMITED
 lei:335800E6C75YGSGD5T66,materials,TATA STEEL LIMITED
 lei:549300XQRN9MR54V1W18,fin,TCS Group Holding PLC
-lei:894500ZRIX9K13RHXR17,tech,TE Connectivity Ltd
-lei:6367003TB6K484NFHE54,tech,TE CONNECTIVITY PUBLIC LIMITED COMPANY
+lei:6367003TB6K484NFHE54,tech,TE Connectivity Ltd
 lei:3358005FZUZ1I25XQH69,tech,TECH MAHINDRA LIMITED
 lei:529900MTGG2HSDBIWG79,comm,TELEFONICA BRASIL S.A
 lei:254900N4SLUMW4XUYY11,comm,Tencent Holdings Limited
@@ -562,3 +551,87 @@ name:YUHAN,health,YUHAN CORPORATION
 lei:529900DO9BYZ7VA3K502,cons_disc,"YUM CHINA HOLDINGS, INC."
 lei:655600K7YZDKAI214O83,tech,"Zhongji Innolight Co., Ltd."
 lei:549300SCJPK3YZJTJR78,industrials,ZTO EXPRESS (CAYMAN) INC.
+lei:25490002BUTSMP94GO68,utilities,CLP HOLDINGS LIMITED
+name:HK ELECTRIC INVESTMENTS HK ELECTRIC INVESTMENTS,utilities,HK Electric Investments & HK Electric Investments Ltd
+HK0000179108,utilities,HK Electric Investments
+lei:254900P7BETXGC7YU827,utilities,The Hong Kong & China Gas Co Ltd
+HK0688002218,real_estate,CHINA OVERSEAS LAND & INVESTMENT LTD.
+lei:5299006GJZSGP78B8S35,real_estate,CK ASSET HOLDINGS LIMITED
+lei:2549008GWMWXTIRL4S48,real_estate,New World Development Co Ltd
+lei:H1FJE8H61JGM1JSGM897,health,Koninklijke Philips N.V.
+lei:549300YO0JZHAL7FVP81,comm,Koninklijke KPN N.V.
+lei:506700G44V67MPM4BI12,materials,DSM-Firmenich AG
+lei:635400AKJBGNS5WNQL34,fin,AIB GROUP PUBLIC LIMITED COMPANY
+lei:549300GSODGFCDQ3DI89,materials,AMCOR PLC
+lei:635400EGSEOPDW2EXS14,materials,SMURFIT WESTROCK PUBLIC LIMITED COMPANY
+lei:549300Y7C05BKC4HZB40,energy,TENARIS S.A.
+name:TENARIS,energy,Tenaris SA
+lei:529900JEHFM47DYY3S57,health,EUROFINS SCIENTIFIC SE
+name:STERIS,health,STERIS PUBLIC LIMITED COMPANY
+IE00BFY8C754,health,STERIS plc
+lei:3003006VZBNKJZLNJ718,cons_disc,Cheng Shin Rubber Industry Co Ltd
+lei:2549007UWZXDE0Q1MR78,industrials,TECO ELECTRIC & MACHINERY CO., LTD.
+name:TECO ELECTRIC AND MACHINERY,industrials,Teco Electric and Machinery Co. Ltd.
+lei:894500HQD71STX0DQK07,comm,TRUE CORPORATION PUBLIC COMPANY LIMITED
+lei:254900MQNHWMN6X1NV39,industrials,Seatrium Ltd
+lei:213800ZSR3HVKMMPVG86,industrials,Metlen Energy & Metals PLC
+lei:529900LRE2NALSSHMB80,materials,Aneka Tambang Tbk
+name:ARCELORMITTAL SOUTH AFRICA,materials,ArcelorMittal South Africa Ltd.
+name:BM F BOVESPA,fin,BM&F Bovespa SA
+name:BM FBOVESPA BOLSA DE VALORES MERCADORIAS E FUTUROS,fin,BM&FBovespa SA-Bolsa de Valores Mercadorias e Futuros
+name:BR MALLS PARTICIPACOES,real_estate,BR Malls Participacoes SA
+name:CP AXTRA PCL,cons_staples,CP AXTRA PUBLIC COMPANY LIMITED
+name:CHINA RESOURCES ENTERPRISES,cons_staples,China Resources Enterprises Ltd.
+lei:549300BTP1E45NJ6R194,cons_disc,Cogna Educacao
+name:COMPANHIA ENERGETICA DE MINAS GERAIS,utilities,Companhia Energetica de Minas Gerais
+name:COMPANHIA DE MINAS BUENAVENTURA,materials,Companhia de Minas Buenaventura SA
+name:CONTROLADORA COMERCIAL MEXICANA SAB DE CV BC,cons_staples,Controladora Comercial Mexicana SAB de CV BC
+lei:549300Q3IDJYG6Z7PA50,energy,Empresas Copec S.A.
+lei:549300YM5CWCAUVOPB53,utilities,Enel Chile S.A.
+name:ENERSIS AMERICAS,utilities,Enersis Americas SA
+name:FOMENTO ECONOMICO MEXICANO SAB DE CV BD,cons_staples,Fomento Economico Mexicano SAB de CV BD
+lei:254900LABBWDEDUVRB07,cons_disc,Genting Malaysia Bhd
+name:GLENCORE XSTRATA,materials,Glencore Xstrata PLC
+lei:549300AC1Q176TZL0305,fin,Grupo de Inversiones Suramericana SA
+name:HUTCHISON WHAMPOA,industrials,Hutchison Whampoa Ltd.
+lei:529900FQVQD88SHIGM04,materials,ICL GROUP LTD
+lei:213800CU7SM6O4UWOZ70,fin,Investec Ltd
+name:ISRAEL,materials,Israel Corp. Ltd. (The)
+name:JD,cons_disc,JD Group Ltd.
+lei:254900SQ7IPDOY6IDW33,industrials,KEPPEL LTD.
+lei:529900PRQI8S32HOE387,health,Kalbe Farma Tbk PT
+name:KIMBERLY CLARK DE MEXICO SABDE CV,cons_staples,Kimberly-Clark de Mexico SABde CV
+lei:549300JGHL56QT00KT54,cons_staples,"Kimberly-Clark de Mexico, S.A.B. de C.V."
+name:LI FUNG,cons_disc,Li & Fung Ltd.
+name:LUKOIL PJSC ADR LONDON,energy,Lukoil PJSC ADR (London)
+name:MOL MAGYAR OLAJ ES GAZIPARI RT,energy,MOL Magyar Olaj-es Gazipari Rt
+lei:353800KOFMRGOXSJ5Z65,real_estate,"Mitsubishi Estate Company, Limited"
+name:NHN,comm,NHN Corp.
+lei:3538009GX5P09USH2J25,materials,NITTO DENKO CORPORATION
+lei:529900N9ELYOWQV4FW14,industrials,PT United Tractors Tbk
+name:PHILIP MORRIS CR AS,cons_staples,Philip Morris CR AS
+name:POTASH OF SASKATCHEWAN,materials,Potash Corp. of Saskatchewan Inc.
+name:REED ELSEVIER,industrials,Reed Elsevier NV
+lei:8156002278562044AF79,utilities,SNAM S.P.A.
+lei:549300KZOZHII0DGF611,industrials,SWIRE PACIFIC LIMITED
+lei:988400HDAY5KIVHGZ188,industrials,Samsung E&A Co Ltd
+lei:529900OLNN3N4AB8ME83,real_estate,Sino-Ocean Group Holding Ltd
+name:SINOFERT,materials,Sinofert Holdings Ltd.
+lei:549300JQIZM6CL7POC81,utilities,Suez SA
+lei:254900JCV4TBBPX9IW91,real_estate,The Wharf (Holdings) Limited
+lei:529900C57HAFZAHHBC90,cons_staples,Tiger Brands Ltd
+lei:789000YSTNETKLRWHT29,cons_disc,Tofas Turk Otomobil Fabrikasi AS
+lei:35380049N9IQPZ74JY58,industrials,Tokyo Metro Co Ltd
+name:TOMKINS,industrials,Tomkins PLC
+name:TONGAAT HULETT,cons_staples,Tongaat-Hulett Group Ltd.
+name:TRUWORTHS INTERNATIONAL,cons_disc,Truworths International Ltd.
+name:TYCO INTERNATIONAL,industrials,Tyco International PLC
+name:VIDESH SANCHAR NIGAM,comm,Videsh Sanchar Nigam Ltd.
+lei:549300LSGBXPYHXGDT93,comm,WPP PLC
+name:YAHOO,comm,Yahoo! Inc.
+lei:213800X1ZRKM85U9H438,industrials,"ZHEJIANG EXPRESSWAY CO., LTD."
+name:ACTIVIDADES DE CONSTRUCCIONES Y SERVICIOS,industrials,Actividades de Construcciones y Servicios SA
+name:ADANA CIMENTO SANAYI TAS,materials,Adana Cimento Sanayi TAS
+name:ADVANCED INFORMATION SERVICE PCL,comm,Advanced Information Service PCL
+name:TELMEX INTERNACIONAL SAB DE CV,comm,Telmex Internacional SAB de CV
+name:BPPLC,energy,BP PLC

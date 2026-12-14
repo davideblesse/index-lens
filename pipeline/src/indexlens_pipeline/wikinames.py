@@ -15,10 +15,11 @@ import re
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .config import RAW_DIR
+from .sec import offline
 from .wikidata import WikiInfo, _query, _user_agent
 
 _API = "https://www.wikidata.org/w/api.php"
@@ -107,29 +108,77 @@ SELECT ?item ?prop ?val ?valLabel WHERE {{
     return {q: dict(d) for q, d in out.items()}
 
 
+# ISIN prefixes that fit a company of each market: its own, plus offshore
+# holding domiciles and US-listed ADRs.
+_OFFSHORE = {"US", "KY", "BM", "VG", "JE", "GG", "IM", "IE", "LU", "NL", "GB", "CY", "MU", "PA"}
+
+
+def plausible(name: str, cc: str, hit: Mapping[str, object], same_name: bool = False) -> bool:
+    """Reject a search hit that names another company (or no company).
+
+    - its ISINs, if any, must fit the country the holding is listed under
+      (South Africa's PPC is not Greece's Public Power Corporation);
+    - with `same_name`, its label or an alias must also carry the name: all
+      the distinctive words of one inside the other, short names (KT&G, LG)
+      exactly. Not for old names, whose item is often under the new name.
+    """
+    isins = [str(x) for x in hit.get("isin", []) or []]  # type: ignore[union-attr]
+    if isins and cc not in ("", "XX"):
+        ok = {cc, *_OFFSHORE} | ({"HK", "CN"} if cc in ("HK", "CN") else set())
+        if not any(i[:2] in ok for i in isins):
+            return False
+    if not same_name:
+        return True
+    labels = [str(x) for x in [*(hit.get("label") or []), *(hit.get("alias") or [])]]  # type: ignore[misc]
+    if not labels:
+        return True
+    own = _squash(name)
+    words = set(re.findall(r"[a-z0-9]+", search_text(name).lower()))
+    for label in labels:
+        theirs = _squash(label)
+        if not own or not theirs:
+            continue
+        if own == theirs:
+            return True
+        if len(own) <= 4 or len(theirs) <= 4:
+            continue  # short names must match exactly
+        lw = set(re.findall(r"[a-z0-9]+", search_text(label).lower()))
+        if words and lw and (words <= lw or lw <= words):
+            return True
+    return False
+
+
+def _cache_key(name: str, cc: str) -> str:
+    return f"{cc}|{name}"
+
+
 def lookup(names: Iterable[tuple[str, str]]) -> dict[str, WikiInfo]:
-    """(name, ISO country) pairs -> industry info keyed by name.
+    """(name, ISO country) pairs -> industry info keyed by "country|name".
 
     The returned info also carries "isin" (ISINs of the matched item) and
     "qid", so callers can link a renamed company to its current identity.
     """
+    names = list(dict.fromkeys(names))
     cache: dict[str, dict[str, object] | None] = {}
     if CACHE.exists():
         cache = json.loads(CACHE.read_text())
-    todo = [(n, c) for n, c in dict.fromkeys(names) if f"{c}|{n}" not in cache]
+    todo = [(n, c) for n, c in names if _cache_key(n, c) not in cache]
+    if todo and offline():
+        print(f"[wikinames] offline: {len(todo)} names not searched")
+        todo = []
     if todo:
         countries = _country_qids()
         found: dict[str, list[str]] = {}
         for k, (name, cc) in enumerate(todo):
             text = search_text(name)
             if len(text) < 2:
-                cache[f"{cc}|{name}"] = None
+                cache[_cache_key(name, cc)] = None
                 continue
             hits = _search(text, countries.get(cc))
             strict = False
             if not hits:
                 hits, strict = _search(text, None), True
-            found[f"{cc}|{name}"] = hits[:1] + (["strict"] if strict else [])
+            found[_cache_key(name, cc)] = hits[:1] + (["strict"] if strict else [])
             time.sleep(0.1)
             if k % 200 == 199:
                 print(f"[wikinames] searched {k + 1}/{len(todo)}")
@@ -144,9 +193,10 @@ def lookup(names: Iterable[tuple[str, str]]) -> dict[str, WikiInfo]:
                 continue
             d = details[hits[0]]
             if "strict" in hits:
-                name = key.split("|", 1)[1]
-                labels = [str(x) for x in [*d["label"], *d["alias"]]]  # type: ignore[misc]
-                if _squash(name) not in {_squash(x) for x in labels}:
+                cc = key.split("|", 1)[0]
+                # Found without the country filter: only with an ISIN that
+                # fits the market, never on the name alone.
+                if not any(str(i)[:2] in {cc, *_OFFSHORE} for i in d.get("isin", [])):  # type: ignore[union-attr]
                     cache[key] = None
                     continue
             cache[key] = {"qid": hits[0], **d}
@@ -155,13 +205,22 @@ def lookup(names: Iterable[tuple[str, str]]) -> dict[str, WikiInfo]:
         print(f"[wikinames] looked up {len(todo)} names")
 
     out: dict[str, WikiInfo] = {}
+    rejected = 0
     for name, cc in names:
-        hit = cache.get(f"{cc}|{name}")
-        if hit:
-            out[name] = {
-                "industry": list(hit.get("industry", [])),  # type: ignore[arg-type]
-                "instance": list(hit.get("instance", [])),  # type: ignore[arg-type]
-                "isin": list(hit.get("isin", [])),  # type: ignore[arg-type]
-                "qid": [str(hit["qid"])],
-            }
+        hit = cache.get(_cache_key(name, cc))
+        if not hit:
+            continue
+        if not plausible(name, cc, hit):
+            rejected += 1
+            continue
+        out[_cache_key(name, cc)] = {
+            "industry": list(hit.get("industry", [])),  # type: ignore[arg-type]
+            "instance": list(hit.get("instance", [])),  # type: ignore[arg-type]
+            "isin": list(hit.get("isin", [])),  # type: ignore[arg-type]
+            "qid": [str(hit["qid"])],
+            "label": [str(x) for x in hit.get("label", []) or []],  # type: ignore[union-attr]
+            "alias": [str(x) for x in hit.get("alias", []) or []],  # type: ignore[union-attr]
+        }
+    if rejected:
+        print(f"[wikinames] {rejected} search hits rejected: another company or country")
     return out

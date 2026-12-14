@@ -3,10 +3,14 @@
 SEC fair-access rules: declare a User-Agent with a contact, stay under
 10 requests/second. Set the contact via the SEC_USER_AGENT env variable,
 e.g. ``SEC_USER_AGENT="Your Name you@example.com"``.
+
+Set INDEXLENS_OFFLINE=1 to rebuild from the on-disk cache only: nothing is
+downloaded, and lookups that would need the network are skipped.
 """
 
 from __future__ import annotations
 
+import http.client
 import os
 import sys
 import time
@@ -16,6 +20,14 @@ from pathlib import Path
 
 _MIN_INTERVAL_S = 0.15  # ~6-7 req/s, comfortably below the SEC limit
 _last_request_at = 0.0
+
+
+class OfflineError(RuntimeError):
+    """A download was needed while running with INDEXLENS_OFFLINE=1."""
+
+
+def offline() -> bool:
+    return os.environ.get("INDEXLENS_OFFLINE", "").strip() not in ("", "0")
 
 
 def _user_agent() -> str:
@@ -29,8 +41,13 @@ def _user_agent() -> str:
 
 
 def fetch(url: str, retries: int = 3) -> bytes:
-    """GET a URL from SEC, rate-limited, with simple retry/backoff."""
+    """GET a URL from SEC, rate-limited, with simple retry/backoff.
+
+    403 is retried too: it is how SEC answers a client that went too fast.
+    """
     global _last_request_at
+    if offline():
+        raise OfflineError(url)
     for attempt in range(retries):
         wait = _MIN_INTERVAL_S - (time.monotonic() - _last_request_at)
         if wait > 0:
@@ -44,11 +61,11 @@ def fetch(url: str, retries: int = 3) -> bytes:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                time.sleep(2 * (attempt + 1))
+            if e.code in (403, 429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep((10 if e.code == 403 else 2) * (attempt + 1))
                 continue
             raise
-        except urllib.error.URLError:
+        except (urllib.error.URLError, http.client.IncompleteRead, TimeoutError):
             if attempt < retries - 1:
                 time.sleep(2 * (attempt + 1))
                 continue

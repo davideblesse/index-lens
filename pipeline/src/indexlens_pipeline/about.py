@@ -27,6 +27,7 @@ from typing import Any
 
 from . import wikinames
 from .config import FUNDS, OUT_DIR, RAW_DIR
+from .sec import offline
 from .wikidata import _query, _user_agent
 
 SHARDS = 32
@@ -64,7 +65,7 @@ def _save(path: Path, data: dict[str, Any]) -> None:
 
 def _resolve_keys(keys: list[str], cache: dict[str, str | None]) -> None:
     """ISIN / LEI -> Wikidata item, 150 at a time."""
-    todo = [k for k in keys if k not in cache]
+    todo = [] if offline() else [k for k in keys if k not in cache]
     for i in range(0, len(todo), 150):
         batch = todo[i : i + 150]
         isins = " ".join(f'"{k[5:]}"' for k in batch if k.startswith("isin:"))
@@ -92,6 +93,8 @@ SELECT ?key ?item WHERE {{
 def _item_facts(qids: list[str], cache: dict[str, Any]) -> None:
     # Entries from an older version of this query are fetched again.
     todo = [q for q in qids if cache.get(q, {}).get("v") != _VERSION]
+    if offline():
+        todo = []
     for i in range(0, len(todo), 80):
         batch = todo[i : i + 80]
         values = " ".join(f"wd:{q}" for q in batch)
@@ -251,6 +254,46 @@ def _words(s: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]{3,}", plain) if w not in _GENERIC}
 
 
+# Nationality adjectives in Wikidata descriptions ("Japanese video game
+# developer"), to catch a name search that landed in the wrong country.
+_NATIONALITY = {
+    "american": "US", "argentine": "AR", "australian": "AU", "austrian": "AT",
+    "belgian": "BE", "brazilian": "BR", "british": "GB", "canadian": "CA",
+    "chilean": "CL", "chinese": "CN", "colombian": "CO", "czech": "CZ",
+    "danish": "DK", "dutch": "NL", "egyptian": "EG", "emirati": "AE",
+    "finnish": "FI", "french": "FR", "german": "DE", "greek": "GR",
+    "hungarian": "HU", "indian": "IN", "indonesian": "ID", "irish": "IE",
+    "israeli": "IL", "italian": "IT", "japanese": "JP", "korean": "KR",
+    "kuwaiti": "KW", "malaysian": "MY", "mexican": "MX", "norwegian": "NO",
+    "peruvian": "PE", "philippine": "PH", "filipino": "PH", "polish": "PL",
+    "portuguese": "PT", "qatari": "QA", "russian": "RU", "saudi": "SA",
+    "singaporean": "SG", "spanish": "ES", "swedish": "SE", "swiss": "CH",
+    "taiwanese": "TW", "thai": "TH", "turkish": "TR", "hong kong": "HK",
+    "new zealand": "NZ", "south african": "ZA",
+}
+_SAME_MARKET = {"CN": {"HK"}, "HK": {"CN"}}
+
+
+def _right_country(cc: str, desc: str) -> bool:
+    """False when the description names only other countries' nationalities."""
+    low = desc.lower()
+    found = {
+        code
+        for adj, code in _NATIONALITY.items()
+        if re.search(rf"\b{adj}\b", low)
+    }
+    if "south korean" in low:
+        found.add("KR")
+    return not found or cc in found or bool(found & _SAME_MARKET.get(cc, set()))
+
+
+# Wikidata "instance of" an organisation that is not a listed company.
+_NOT_A_COMPANY = re.compile(
+    r"(?i)institut|universit|research|think tank|non-?profit|foundation|"
+    r"government|ministry|political|museum|school|charity|health network"
+)
+
+
 def _same_company(name: str, seen: str) -> bool:
     """False when the article clearly names something else (a wrong ISIN on
     Wikidata, a bad name search). Names with only generic words pass."""
@@ -301,7 +344,7 @@ def _clean_extract(text: str) -> str:
 
 def _extracts(lang: str, titles: list[str], cache: dict[str, str | None]) -> None:
     """First sentences of Wikipedia articles, 20 titles per request."""
-    todo = [t for t in titles if t not in cache]
+    todo = [] if offline() else [t for t in titles if t not in cache]
     api = f"https://{lang}.wikipedia.org/w/api.php"
     for i in range(0, len(todo), 20):
         batch = todo[i : i + 20]
@@ -383,13 +426,17 @@ def build(out_dir: Path = OUT_DIR) -> None:
     }
     found = wikinames.lookup(sorted(set(missing.values())))
     by_name = 0
-    for cid, (name, _cc) in missing.items():
-        hit = found.get(name)
+    searched: set[str] = set()  # matched by name: checked harder below
+    for cid, (name, cc) in missing.items():
+        hit = found.get(f"{cc}|{name}")
         # The item may list another ISIN of the same company (its ADR, or the
-        # code before a rename), so it is checked by name below, not by ISIN.
-        if not hit:
+        # code before a rename), so it is checked by name, not by ISIN.
+        if not hit or not wikinames.plausible(name, cc, dict(hit), same_name=True):
+            continue
+        if any(_NOT_A_COMPANY.search(x) for x in hit.get("instance", [])):
             continue
         qid_of[cid] = hit["qid"][0]
+        searched.add(cid)
         by_name += 1
     print(f"[about] {by_name} companies matched by name search")
 
@@ -407,7 +454,7 @@ def build(out_dir: Path = OUT_DIR) -> None:
             {
                 items[q][f"title_{lang}"]
                 for q in qid_of.values()
-                if f"title_{lang}" in items[q]
+                if f"title_{lang}" in items.get(q, {})
             }
         )
         for i in range(0, len(titles), 400):
@@ -433,6 +480,11 @@ def build(out_dir: Path = OUT_DIR) -> None:
         if has_article and not _same_company(companies[cid]["name"], seen):
             rejected += 1
             continue
+        if cid in searched and not _right_country(
+            companies[cid]["country"], str(it.get("desc_en", ""))
+        ):
+            rejected += 1
+            continue
         entry: dict[str, Any] = {"qid": qid}
         for lang in _LANGS:
             title = it.get(f"title_{lang}")
@@ -446,12 +498,17 @@ def build(out_dir: Path = OUT_DIR) -> None:
             entry["d"] = desc
         if hq:
             entry["hq"] = hq
-        for k in ("founded", "web", "employees", "cik"):
+        for k in ("founded", "web", "cik"):
             if k in it:
                 entry[k] = it[k]
+        # A head count below 50 is a data error for an index company (Telstra
+        # "3"); one older than ten years says little about the company today.
+        emp_year = it.get("employees_date", "")[:4]
+        if it.get("employees", 0) >= 50 and (not emp_year or emp_year >= "2016"):
+            entry["employees"] = it["employees"]
         if it.get("listings"):
             entry["listings"] = it["listings"][:3]
-        if re.match(r"\d{4}-", it.get("employees_date", "")):
+        if "employees" in entry and re.match(r"\d{4}-", it.get("employees_date", "")):
             entry["employeesYear"] = int(it["employees_date"][:4])
         if len(entry) == 1:
             continue

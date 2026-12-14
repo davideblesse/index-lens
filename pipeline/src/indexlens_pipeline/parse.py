@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
@@ -21,6 +22,13 @@ class Holding:
     pct_nav: float  # % of fund net assets as reported
     asset_cat: str | None  # EC = common equity, EP = preferred equity, ...
     country: str | None  # ISO-3166 alpha-2 as reported (invCountry)
+
+
+# Equity that N-PORT files under <assetConditional assetCat="OTHER" desc="..">
+# instead of <assetCat>EC</assetCat>: ADRs, Thai NVDRs ("DEPOSITORY RECEIPT"),
+# GDRs, stapled securities and trust units (Goodman, Link REIT, FEMSA units).
+# The other conditional lines ("currency", "Rights") are not equity.
+_CONDITIONAL_EQUITY = {"ADR", "GDR", "DEPOSITORY RECEIPT", "UNITS"}
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,22 @@ def _clean_id(v: str | None) -> str | None:
     if not v or v in ("N/A", "NA", "NONE", "000000000"):
         return None
     return v
+
+
+def _asset_cat(inv: ET.Element, ns: dict[str, str]) -> str | None:
+    cat = _text(inv, "n:assetCat", ns)
+    if cat is not None:
+        return cat
+    cond = inv.find("n:assetConditional", ns)
+    if cond is not None and cond.attrib.get("desc", "").strip().upper() in _CONDITIONAL_EQUITY:
+        return "EC"
+    return cond.attrib.get("assetCat") if cond is not None else None
+
+
+def submission_type(xml_bytes: bytes) -> str:
+    """"NPORT-P" or "NPORT-P/A" (amendment), from the filing header."""
+    m = re.search(rb"<submissionType>\s*([^<\s]+)", xml_bytes[:20000])
+    return m[1].decode() if m else "NPORT-P"
 
 
 def parse_report(xml_bytes: bytes) -> Report:
@@ -111,7 +135,7 @@ def parse_report(xml_bytes: bytes) -> Report:
                 currency=currency,
                 value_usd=value,
                 pct_nav=_float(_text(inv, "n:pctVal", ns)) or 0.0,
-                asset_cat=_text(inv, "n:assetCat", ns),
+                asset_cat=_asset_cat(inv, ns),
                 country=_text(inv, "n:invCountry", ns),
             )
         )

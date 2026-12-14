@@ -234,7 +234,25 @@ def load_overrides(path: Path = OVERRIDES_FILE) -> dict[str, str]:
             if sector not in SECTORS and sector != "other":
                 raise ValueError(f"{path.name}: unknown sector {sector!r} for {key}")
             out[key] = sector
+            if row.get("name"):
+                # Fallback when the id changes (a new LEI, a merged identity).
+                out.setdefault(name_key(row["name"]), sector)
     return out
+
+
+def override_rows(path: Path = OVERRIDES_FILE) -> list[tuple[str, str, str]]:
+    """(key, sector, name) of every row of the overrides file."""
+    if not path.exists():
+        return []
+    with path.open(newline="", encoding="utf-8") as f:
+        return [
+            (r["key"].strip(), r["sector"].strip(), (r.get("name") or "").strip())
+            for r in csv.DictReader(line for line in f if not line.startswith("#"))
+        ]
+
+
+def name_key(name: str) -> str:
+    return "name~" + re.sub(r"[^A-Z0-9]", "", name.upper())
 
 
 def score_labels(info: WikiInfo) -> Counter[str]:
@@ -269,7 +287,7 @@ def classify(
     overrides: dict[str, str],
 ) -> tuple[str, str]:
     """Return (sector, source) where source is override|wikidata|name|none."""
-    for key in (company_id, isin):
+    for key in (company_id, isin, name_key(name)):
         if key and key in overrides:
             return overrides[key], "override"
     if info:

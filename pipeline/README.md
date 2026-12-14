@@ -7,6 +7,7 @@ Wikidata and Wikipedia for company facts.
 ```bash
 export SEC_USER_AGENT="your-project-name you@example.com"   # required by the SEC
 uv run python -m indexlens_pipeline.update   # writes ../site/public/data/
+INDEXLENS_OFFLINE=1 uv run python -m indexlens_pipeline.update   # rebuild from the local cache only
 uv run pytest
 ```
 
@@ -18,4 +19,5 @@ uv run pytest
 | `build.py` | company identity (LEI, ISIN, names), weights, splits, returns |
 | `countries.py`, `sectors.py` | market country and 11-sector classification |
 | `wikidata.py`, `wikinames.py`, `about.py` | renames, sectors and company panels from Wikidata / Wikipedia |
+| `checks.py` | sanity checks printed after each build (coverage, gaps, odd prices) |
 | `update.py` | runs everything and writes the site data |

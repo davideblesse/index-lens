@@ -17,18 +17,23 @@ comes from the heading, which is iShares' own (MSCI-style) classification.
 
 from __future__ import annotations
 
+import difflib
 import html as htmllib
 import json
 import re
+import sys
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from .config import RAW_DIR, Fund
 from .parse import Holding, Report
-from .sec import fetch, fetch_cached
+from .sec import fetch, fetch_cached, offline
 
 LEGACY_DIR = RAW_DIR / "legacy"
-FORMS = ("N-Q", "N-CSR", "N-CSRS")
+# NPORT-EX: the schedule of investments filed as an exhibit to N-PORT in 2019,
+# after N-Q was retired and before the N-PORT XML became public (the quarter
+# ending in May 2019 for URTH/EEM, April 2019 for ACWI exists only there).
+FORMS = ("N-Q", "N-CSR", "N-CSRS", "NPORT-EX")
 
 _BROWSE_URL = (
     "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany"
@@ -65,10 +70,12 @@ class LegacyFiling:
         )
 
 
-def list_legacy_filings(fund: Fund) -> list[LegacyFiling]:
-    """N-Q / N-CSR / N-CSRS filed for this series (originals only), oldest first."""
+def list_legacy_filings(
+    fund: Fund, forms: tuple[str, ...] = FORMS
+) -> list[LegacyFiling]:
+    """N-Q / N-CSR / N-CSRS / NPORT-EX filed for this series (originals only), oldest first."""
     out: dict[str, LegacyFiling] = {}
-    for form in FORMS:
+    for form in forms:
         start = 0
         while True:
             page = fetch(
@@ -97,7 +104,11 @@ def filing_documents(f: LegacyFiling) -> list[bytes]:
         name = href.rsplit("/", 1)[1]
         if not re.search(r"\.html?$", name, re.IGNORECASE):
             continue
-        if not typ.startswith(("N-Q", "N-CSR")):
+        wanted = typ.startswith(("N-Q", "N-CSR", "NPORT-EX")) or (
+            # an NPORT-EX filing may label its schedule as a plain exhibit
+            f.form == "NPORT-EX" and typ.startswith("EX-") and "CERT" not in typ
+        )
+        if not wanted:
             continue
         docs.append(fetch_cached("https://www.sec.gov" + href, folder / name))
     return docs
@@ -149,7 +160,7 @@ _HEADING_RE = re.compile(
 # "(a)(b)" or, from 2014 on, a bare " a" / " f,g" after the name
 # Footnote marks after a name: "(a)", "(1)", "(a)(b)", " a,b".
 _FOOTNOTES_RE = re.compile(
-    r"(?:\s*\((?:[a-z]{1,2}|\d{1,2})\))+\s*$|(?:\s+[a-z](?:,[a-z])*)+\s*$"
+    r"(?:\s*\((?:[a-z]{1,2}|\d{1,2})\))+\s*$|(?:\s+[a-z](?:\s*,\s*[a-z])*)+\s*$"
 )
 _END_RE = re.compile(
     r"^(statements? of (assets|operations|changes)|financial highlights|"
@@ -159,6 +170,9 @@ _END_RE = re.compile(
 )
 
 _EQUITY_CLASSES = {"COMMON STOCK": "EC", "PREFERRED STOCK": "EP"}
+# Other funds held by the fund (ACWI held the iShares MSCI India ETF): kept as
+# "RF" lines, and build.py counts the single-country iShares ETFs among them.
+_FUND_CLASSES = ("INVESTMENT COMPAN", "EXCHANGE-TRADED FUND", "EXCHANGE TRADED FUND")
 _OTHER_CLASSES = (
     "RIGHTS",
     "WARRANTS",
@@ -247,6 +261,23 @@ COUNTRY_NAMES: dict[str, str] = {
     "UNITED STATES": "US",
     "VENEZUELA": "VE",
 }
+# Misprints seen in the filings.
+COUNTRY_NAMES["ISREAL"] = "IL"
+
+
+def country_of_heading(label: str) -> str | None:
+    """ISO code of a country heading, tolerating small misprints."""
+    if label in COUNTRY_NAMES:
+        return COUNTRY_NAMES[label]
+    close = difflib.get_close_matches(label, list(COUNTRY_NAMES), n=1, cutoff=0.85)
+    return COUNTRY_NAMES[close[0]] if close else None
+
+
+# Lines that a schedule printed under the wrong fund (combined N-CSR documents):
+# (series id, period, issuer name as parsed).
+_STRAY_LINES = {
+    ("S000004266", "2007-02-28", "AMP Ltd."),  # iShares MSCI Australia's schedule
+}
 
 
 # Security-type words that are not part of the issuer's name.
@@ -270,6 +301,13 @@ RENAMED: dict[str, str] = {
     "Ascendas REIT": "Ascendas Real Estate Investment Trust",
     "FamilyMart UNY Holdings Co. Ltd.": "FamilyMart Co Ltd",
     "Ctrip.com International Ltd.": "Trip.com Group Ltd",
+    "BHP Billiton Ltd.": "BHP Group Ltd.",
+    "BHP Billiton PLC": "BHP Group PLC",
+    # ACE bought Chubb in 2016 and took its name: ACE is today's Chubb Ltd,
+    # the old Chubb Corp. is another company.
+    "ACE Ltd.": "Chubb Ltd.",
+    "Chubb Corp. (The)": "Chubb Corp. (before 2016)",
+    "Chubb Corp.": "Chubb Corp. (before 2016)",
 }
 
 
@@ -436,16 +474,23 @@ def parse_schedules(
             bare_class = len(text) < 40 and any(
                 k in label for k in (*_EQUITY_CLASSES, *_OTHER_CLASSES)
             )
-            if m or bare_class or (len(text) < 40 and label in COUNTRY_NAMES):
+            heading_cc = country_of_heading(label) if len(text) < 40 else None
+            if m and not heading_cc:
+                heading_cc = country_of_heading(label)
+            if m or bare_class or heading_cc:
                 cls = next((v for k, v in _EQUITY_CLASSES.items() if k in label), None)
                 if cls:
                     asset_class, country = cls, None
+                elif any(k in label for k in _FUND_CLASSES):
+                    asset_class, country = "RF", None
                 elif any(k in label for k in _OTHER_CLASSES):
                     asset_class, country = None, None
-                elif label in COUNTRY_NAMES:
-                    country = COUNTRY_NAMES[label]
+                elif heading_cc:
+                    country = heading_cc
                 else:
+                    # Do not leave the lines below under the previous country.
                     current.unknown_headings.add(label)
+                    country = None
                 pending_name = None
                 continue
             # page furniture between rows: dates, "(Continued)", percentages
@@ -487,6 +532,15 @@ def parse_schedules(
                 # fragment: keep both and let load_legacy_reports choose.
                 name = pending_name + " " + words[0]
                 guessed = True
+            if (
+                words
+                and not pending_name
+                and current.holdings
+                and re.match(r"(?i)^(class|series|cl\.|ser\.)\b", words[0])
+            ):
+                # Another share class of the issuer on the line above
+                # ("Hyundai Motor Co." / "Series 2, Preference Shares, NVS").
+                name = current.holdings[-1].title + " " + words[0]
             pending_name = None
             if not name or asset_class is None:
                 continue
@@ -526,26 +580,24 @@ class LegacyReport:
     reported_equity: float
     unknown_headings: tuple[str, ...]
 
+    @property
+    def mismatch(self) -> float:
+        """Parsed vs reported equity total, as a fraction (0 = they agree)."""
+        if self.reported_equity <= 0:
+            return 0.0
+        return self.parsed_equity / self.reported_equity - 1
+
 
 def load_legacy_reports(fund: Fund, before: date) -> list[LegacyReport]:
     """One report per period before `before` (the first N-PORT period)."""
     names = set(fund.legacy_names)
     if not names:
         return []
-    cache = LEGACY_DIR / f"{fund.series_id}.filings.json"
-    if cache.exists():
-        filings = [LegacyFiling(**d) for d in json.loads(cache.read_text())]
-    else:
-        filings = list_legacy_filings(fund)
-    # Filings are immutable; only cache the list once it is complete for the era.
-    if filings and filings[-1].filed >= "2019-12-31" and not cache.exists():
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps([f.__dict__ for f in filings]))
-
+    filings = _filings(fund)
     by_period: dict[date, LegacyReport] = {}
     alternatives: dict[date, dict[int, str]] = {}
     for f in filings:
-        if f.filed > before.replace(year=before.year + 1).isoformat():
+        if f.filed > (before + timedelta(days=366)).isoformat():
             continue
         for doc in filing_documents(f):
             for period, sec in parse_schedules(
@@ -553,7 +605,13 @@ def load_legacy_reports(fund: Fund, before: date) -> list[LegacyReport]:
             ).items():
                 if period >= before or not sec.holdings:
                     continue
-                parsed = sum(h.value_usd for h in sec.holdings)
+                key = (fund.series_id, period.isoformat())
+                sec.holdings = [
+                    h for h in sec.holdings if (*key, h.name) not in _STRAY_LINES
+                ]
+                parsed = sum(
+                    h.value_usd for h in sec.holdings if h.asset_cat in ("EC", "EP")
+                )
                 prev = by_period.get(period)
                 if prev and prev.parsed_equity >= parsed:
                     continue
@@ -572,7 +630,51 @@ def load_legacy_reports(fund: Fund, before: date) -> list[LegacyReport]:
                 )
                 alternatives[period] = sec.alternatives
     _resolve_guessed_names(by_period, alternatives)
-    return [by_period[k] for k in sorted(by_period)]
+    out = [by_period[k] for k in sorted(by_period)]
+    for lr in out:
+        # Every quarter must add up to the "Total common stocks" of the filing.
+        if lr.reported_equity and abs(lr.mismatch) > 0.002:
+            print(
+                f"[{fund.etf}] check: {lr.report.period} parsed equity differs from "
+                f"the filing's total by {lr.mismatch:+.2%}",
+                file=sys.stderr,
+            )
+        if lr.unknown_headings:
+            print(
+                f"[{fund.etf}] check: {lr.report.period} unknown headings "
+                f"{', '.join(lr.unknown_headings)}",
+                file=sys.stderr,
+            )
+    return out
+
+
+def _filings(fund: Fund) -> list[LegacyFiling]:
+    """The filing list, cached once complete (filings never change)."""
+    cache = LEGACY_DIR / f"{fund.series_id}.filings.json"
+    data = json.loads(cache.read_text()) if cache.exists() else None
+    if isinstance(data, list):  # first cache format: no NPORT-EX
+        data = {"forms": ["N-Q", "N-CSR", "N-CSRS"], "filings": data}
+    if data is None:
+        if offline():
+            return []
+        data = {"forms": [], "filings": []}
+    have = [LegacyFiling(**d) for d in data["filings"]]
+    missing = tuple(f for f in FORMS if f not in data["forms"])
+    if missing and not offline():
+        have = sorted(
+            {f.accession: f for f in [*have, *list_legacy_filings(fund, missing)]}.values(),
+            key=lambda f: f.filed,
+        )
+        data = {"forms": list(FORMS), "filings": [f.__dict__ for f in have]}
+        if have and have[-1].filed >= "2019-12-31":
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(data))
+    elif missing:
+        print(
+            f"[{fund.etf}] offline: {', '.join(missing)} filings not in the cache",
+            file=sys.stderr,
+        )
+    return have
 
 
 def _resolve_guessed_names(

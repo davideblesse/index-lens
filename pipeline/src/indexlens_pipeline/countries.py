@@ -51,6 +51,7 @@ _CURRENCY_COUNTRY: dict[str, str] = {
     "EGP": "EG",
     "CZK": "CZ",
     "HUF": "HU",
+    "RUB": "RU",
 }
 
 # Jurisdictions frequently used as a legal domicile by companies whose
@@ -119,6 +120,18 @@ _ISIN_OVERRIDES: dict[str, str] = {
     "NL0015002J37": "BR",  # JBS N.V. (Dutch holding, Brazilian group)
     "VGG069731120": "BR",  # Aura Minerals
     "LU0974299876": "AR",  # Globant
+    # Russian companies held through offshore holdings (MSCI Russia until 2022).
+    "US69269L1044": "RU",  # Ozon Holdings (Cyprus)
+    "US87238U2033": "RU",  # TCS Group (Cyprus)
+    "US98387E2054": "RU",  # X5 Retail Group (Netherlands)
+    "US5603172082": "RU",  # VK / Mail.ru (BVI)
+    "JE00B6T5S470": "RU",  # Polymetal (Jersey)
+    "US44842L1035": "CN",  # HUTCHMED (Hong Kong-domiciled, Chinese business)
+    # USD-quoted Bermuda holdings of the Jardine group: MSCI Hong Kong, as
+    # the old iShares schedules list them.
+    "BMG507361001": "HK",  # Jardine Matheson
+    "BMG4587L1090": "HK",  # Hongkong Land
+    "BMG507641022": "HK",  # Jardine Strategic
 }
 
 

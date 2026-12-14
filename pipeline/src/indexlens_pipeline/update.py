@@ -7,12 +7,14 @@ Usage (from pipeline/):
 from __future__ import annotations
 
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from . import about, sectors, wikidata, wikinames
-from .build import EQUITY_CATS, SectorFn, build_panel, company_key, lei_aliases
+from .checks import check_panel
+from .build import SectorFn, build_panel, company_key, is_equity, lei_aliases, split_events
 from .config import FUNDS, OUT_DIR
 from .fetch import load_history
 from .parse import Report
@@ -29,7 +31,7 @@ def _name_only_companies(reports: list[Report]) -> dict[str, tuple[str, str]]:
     out: dict[str, tuple[str, str]] = {}
     for r in reports:
         for h in r.holdings:
-            if h.asset_cat in EQUITY_CATS and not (h.isin or h.lei or h.cusip):
+            if is_equity(h) and not (h.isin or h.lei or h.cusip):
                 key = company_key(h, aliases)
                 if key.startswith("name:"):
                     out[key] = (h.name, h.country or "XX")
@@ -44,30 +46,42 @@ def _renames(
     """Old name -> current company key, when the Wikidata item found for an old
     name carries the ISIN of a company in the N-PORT era (Google -> Alphabet).
 
-    Guard: the target must never sit next to the old name in the same snapshot.
+    Guards: the target must never sit next to the old name in the same
+    snapshot, and two old names held side by side cannot both become the same
+    company (LAN and TAM before they merged into LATAM: the one that lasted
+    longer keeps the link).
     """
     aliases = lei_aliases(reports)
     by_isin: dict[str, str] = {}
     for r in reports:
         for h in r.holdings:
-            if h.isin and h.asset_cat in EQUITY_CATS:
+            if h.isin and is_equity(h):
                 by_isin.setdefault(h.isin, company_key(h, aliases))
     together: dict[str, set[str]] = {}
-    for r in reports:
-        keys = {
-            company_key(h, aliases) for h in r.holdings if h.asset_cat in EQUITY_CATS
-        }
+    held: dict[str, set[int]] = {}
+    for n, r in enumerate(reports):
+        keys = {company_key(h, aliases) for h in r.holdings if is_equity(h)}
         for k in keys:
             if k in named:
                 together.setdefault(k, set()).update(keys)
-    out: dict[str, str] = {}
-    for key, (name, _cc) in named.items():
-        info = found.get(name)
+                held.setdefault(k, set()).add(n)
+    links: dict[str, list[str]] = {}  # target -> old keys
+    for key, (name, cc) in named.items():
+        info = found.get(f"{cc}|{name}")
         targets = {by_isin[i] for i in (info or {}).get("isin", []) if i in by_isin}
         if len(targets) == 1:
             target = targets.pop()
             if target not in together.get(key, set()):
-                out[key[len("name:") :]] = target
+                links.setdefault(target, []).append(key)
+    out: dict[str, str] = {}
+    for target, olds in links.items():
+        olds = sorted(olds, key=lambda k: max(held.get(k, {-1})), reverse=True)
+        kept: set[int] = set()
+        for k in olds:
+            if held.get(k, set()) & kept:
+                continue
+            kept |= held.get(k, set())
+            out[k[len("name:") :]] = target
     return out
 
 
@@ -79,10 +93,11 @@ def _sector_classifier(
         for rs in reports.values()
         for r in rs
         for h in r.holdings
-        if h.asset_cat in EQUITY_CATS and (h.isin or h.lei)
+        if is_equity(h) and (h.isin or h.lei)
     }
     info = wikidata.lookup(sorted(keys, key=lambda k: (k[0] or "", k[1] or "")))
     overrides = sectors.load_overrides()
+    used: set[str] = set()
 
     def sector_of(company_id: str, name: str, isin: str | None) -> str:
         lei = company_id[4:] if company_id.startswith("lei:") else None
@@ -90,8 +105,19 @@ def _sector_classifier(
             info.get(isin or ""), info.get(lei or ""), name_info.get(company_id)
         )
         sector, _source = sectors.classify(company_id, name, isin, merged, overrides)
+        for key in (company_id, isin or "", sectors.name_key(name)):
+            used.add(key)
         return sector
 
+    def unused() -> list[str]:
+        """Override rows that matched no company (an id that changed)."""
+        return sorted(
+            key
+            for key, _sector, name in sectors.override_rows()
+            if key not in used and sectors.name_key(name) not in used
+        )
+
+    sector_of.unused = unused  # type: ignore[attr-defined]
     return sector_of
 
 
@@ -149,22 +175,30 @@ def main() -> None:
     for fid, rn in renames.items():
         print(f"[{fid}] {len(rn)} renamed companies reconnected via Wikidata")
     name_info = {
-        key: found[name]
+        key: found[f"{cc}|{name}"]
         for per_fund in named.values()
-        for key, (name, _) in per_fund.items()
-        if name in found
+        for key, (name, cc) in per_fund.items()
+        if f"{cc}|{name}" in found
     }
 
     sector_of = _sector_classifier(reports, name_info)
+
+    # A split read clearly in one fund fixes the same stock in the others.
+    splits: dict[str, list[tuple[str, str, float]]] = {}
+    for rs in reports.values():
+        for isin, events in split_events(rs).items():
+            splits.setdefault(isin, []).extend(events)
 
     meta_funds: list[dict[str, object]] = []
     for fund in FUNDS:
         context = "em" if fund.id == "em" else "dm"
         mixed = em_isins if fund.id == "acwi" else None
         panel = build_panel(
-            fund, reports[fund.id], context, mixed, sector_of, renames[fund.id]
+            fund, reports[fund.id], context, mixed, sector_of, renames[fund.id], splits
         )
         _write_json(OUT_DIR / f"{fund.id}.json", panel)
+        for warning in check_panel(panel, reports[fund.id]):
+            print(f"[{fund.etf}] check: {warning}", file=sys.stderr)
         last = panel["metrics"][-1]  # type: ignore[index]
         print(f"[{fund.etf}] wrote {fund.id}.json: {last}")
         meta_funds.append(
@@ -179,6 +213,10 @@ def main() -> None:
                 "summary": _summary(panel),
             }
         )
+
+    stale = sector_of.unused()  # type: ignore[attr-defined]
+    if stale:
+        print(f"[sectors] check: {len(stale)} overrides match no company: {', '.join(stale[:10])}", file=sys.stderr)
 
     _write_json(
         OUT_DIR / "meta.json",

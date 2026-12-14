@@ -12,16 +12,20 @@ import json
 import os
 import sys
 import time
+from datetime import date, timedelta
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from pathlib import Path
 
 from .config import RAW_DIR
+from .sec import offline
 
 _ENDPOINT = "https://query.wikidata.org/sparql"
 CACHE = RAW_DIR / "wikidata" / "industries.json"
 _BATCH = 150
+# Codes Wikidata did not know are asked again after this many days.
+RETRY_DAYS = 180
 
 WikiInfo = dict[str, list[str]]  # {"industry": [...], "instance": [...]}
 
@@ -89,20 +93,28 @@ def lookup(
 ) -> dict[str, WikiInfo]:
     """keys: (isin, lei) pairs. Returns info keyed by ISIN and/or LEI."""
     cache: dict[str, WikiInfo] = {}
-    asked: set[str] = set()
+    asked: dict[str, str] = {}  # code -> date asked
     if CACHE.exists() and not refresh:
         data = json.loads(CACHE.read_text())
-        cache, asked = data["found"], set(data["asked"])
+        cache = data["found"]
+        # first cache format: a plain list, from the first run (December 2026)
+        asked = data["asked"] if isinstance(data["asked"], dict) else dict.fromkeys(data["asked"], "2026-12-13")
+    today = date.today().isoformat()
+    stale = (date.today() - timedelta(days=RETRY_DAYS)).isoformat()
+
+    def due(code: str) -> bool:
+        return code not in asked or (code not in cache and asked[code] < stale)
 
     todo_isin: list[str] = []
     todo_lei: list[str] = []
-    for isin, lei in keys:
-        if isin and isin not in asked:
-            todo_isin.append(isin)
-            asked.add(isin)
-        if lei and lei not in asked:
-            todo_lei.append(lei)
-            asked.add(lei)
+    if not offline():
+        for isin, lei in keys:
+            if isin and due(isin):
+                todo_isin.append(isin)
+                asked[isin] = today
+            if lei and due(lei):
+                todo_lei.append(lei)
+                asked[lei] = today
 
     total = max(len(todo_isin), len(todo_lei))
     for k in range(0, total, _BATCH):
@@ -112,5 +124,5 @@ def lookup(
         print(f"[wikidata] queried {len(todo_isin)} ISINs, {len(todo_lei)} LEIs")
 
     Path(CACHE).parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps({"found": cache, "asked": sorted(asked)}))
+    CACHE.write_text(json.dumps({"found": cache, "asked": dict(sorted(asked.items()))}))
     return cache

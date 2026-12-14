@@ -48,6 +48,9 @@ def list_filings(fund: Fund) -> list[Filing]:
             )
             for m in _ROW_RE.finditer(html)
         ]
+        if start == 0 and not page and "NPORT-P" in html:
+            # The page lists filings but none matched: EDGAR's layout changed.
+            raise RuntimeError(f"cannot read the EDGAR filing list for {fund.series_id}")
         filings.extend(page)
         if len(page) < 100:
             break
